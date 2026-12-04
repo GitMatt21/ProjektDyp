@@ -1,0 +1,9 @@
+age,education,hours-per-week,income
+39,Bachelors,40,0
+50,Bachelors,13,0
+38,HS-grad,40,0
+?,Masters,40,1
+28,Bachelors,abc,1
+35,HS-grad,,0
+39,Bachelors,40,0
+39,Bachelors,40,0

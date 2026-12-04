@@ -11,21 +11,29 @@ class Toolbar(QToolBar):
 
         self.addSeparator()
         self.addWidget(QLabel("Model:"))
-        model_select = QComboBox()
-        model_select.addItems([
+        self.model_select = QComboBox()
+        self.model_select.addItems([
             "Random Forest",
             "Logistic Regression",
-            "SVM"
+            "SVM",
+            "Isolation Forest"
         ])
+        self.addWidget(self.model_select)
 
-        self.addWidget(model_select)
         self.addSeparator()
-        self.addWidget(QPushButton("Rozpocznij"))
+        # Przycisk konfiguracji walidacji
+        self.validation_button = QPushButton("Reguły walidacji")
+        self.addWidget(self.validation_button)
+
+        self.start_button = QPushButton("Rozpocznij")
+        self.addWidget(self.start_button)
+    
         self.addSeparator()
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.addWidget(spacer)
+
 
         #Przycisk statystyk wyrówany do prawej
         self.statistics_button = QPushButton("Statystyki")
@@ -34,3 +42,7 @@ class Toolbar(QToolBar):
         #Przycisk Wyjdź wyrównany do prawej
         self.exit_button = QPushButton("Wyjdź")
         self.addWidget(self.exit_button)
+
+    # Pobieranie wybranego modelu
+    def get_selected_model(self):
+        return self.model_select.currentText()
