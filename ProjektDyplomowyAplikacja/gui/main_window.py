@@ -1,15 +1,14 @@
-from PyQt6.QtWidgets import QMainWindow, QSplitter, QWidget, QVBoxLayout  # type: ignore
+from PyQt6.QtWidgets import QMainWindow, QSplitter  # type: ignore
 from PyQt6.QtCore import Qt  # type: ignore
-from PyQt6.QtGui import QIcon #type: ignore
+from PyQt6.QtGui import QIcon  # type: ignore
 import os
 
 from gui.toolbar import Toolbar
 from gui.explorer import Explorer
 from gui.data_preview import DataPreview
 from gui.error_panel import ErrorPanel
-from gui.correction_panel import CorrectionPanel
-from gui.visualization import Visualization
-from utils.report_logger import init_report
+from gui.correction_dialog import CorrectionDialog
+from gui.statistics_dialog import StatisticsDialog
 
 
 class MainWindow(QMainWindow):
@@ -21,76 +20,111 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(QIcon("assets/icon.ico"))
         self.resize(1200, 800)
 
-        # --- Toolbar ---
+        # Pasek narzędzi
         self.toolbar = Toolbar(self)
         self.addToolBar(self.toolbar)
 
-        # --- Inicjalizacja UI ---
+        # Przechowywanie statystyk
+        self.previous_statistics = None
+        self.latest_statistics = None
+
+        # Inicjalizacja interfejsu
         self.init_ui()
 
     def init_ui(self):
 
-        # --- Główny splitter (poziomy) ---
-        main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        # Główny splitter poziomy
+        main_splitter = QSplitter(
+            Qt.Orientation.Horizontal
+        )
 
-        # --- Explorer po lewej ---
+        # Inicjalizacja paneli
         self.explorer = Explorer()
-        main_splitter.addWidget(self.explorer)
-
-        # --- Prawa część okna ---
-        right_widget = QWidget()
-        right_layout = QVBoxLayout()
-
-        # --- Splitter górny i dolny ---
-        top_splitter = QSplitter(Qt.Orientation.Horizontal)
-        bottom_splitter = QSplitter(Qt.Orientation.Horizontal)
-
-        # --- Panelek DataPreview po lewej górnej ---
         self.data_preview = DataPreview()
         self.error_panel = ErrorPanel()
+        
+        # Podłączenie okna korekty
+        self.error_panel.error_selected.connect(
+            self.open_correction_dialog
+        )
 
-        # --- Panelek korekcji i wizualizacji ---
-        self.correction_panel = CorrectionPanel()
-        self.error_panel.error_selected.connect(self.correction_panel.load_error)
-        visualization = Visualization()
+        # Dodanie paneli do głównego okna
+        main_splitter.addWidget(self.explorer)
+        main_splitter.addWidget(self.data_preview)
+        main_splitter.addWidget(self.error_panel)
 
-        # --- Dodanie widgetów do splitterów ---
-        top_splitter.addWidget(self.data_preview)
-        top_splitter.addWidget(self.error_panel)
+        # Początkowe proporcje paneli
+        main_splitter.setSizes([300, 600, 300])
 
-        bottom_splitter.addWidget(self.correction_panel)
-        self.correction_panel.error_panel = self.error_panel
-        bottom_splitter.addWidget(visualization)
+        # Zabezpieczenie przed zwinięciem paneli
+        main_splitter.setChildrenCollapsible(False)
 
-        # --- Ułożenie prawych paneli w layout ---
-        right_layout.addWidget(top_splitter)
-        right_layout.addWidget(bottom_splitter)
-        right_widget.setLayout(right_layout)
-
-        # --- Dodanie prawego widgetu do głównego splittera ---
-        main_splitter.addWidget(right_widget)
-        main_splitter.setSizes([300, 900])
-
-        # --- Ustawienie centralnego widgetu ---
+        # Ustawienie centralnego widgetu
         self.setCentralWidget(main_splitter)
 
-        # --- Podłączenie przycisków w toolbarze ---
-        self.toolbar.load_button.clicked.connect(self.load_selected_file) #"Wczytaj"
-        self.toolbar.exit_button.clicked.connect(self.close)  #"Wyjdź"
+        # Podłączenie przycisków
+        self.toolbar.load_button.clicked.connect(
+            self.load_selected_file
+        )
 
-        # --- Inicjalizacja loggera raportu ---
-        init_report()
+        self.toolbar.statistics_button.clicked.connect(
+            self.open_statistics_dialog
+        )
 
-    # Funkcja wczytująca zawartość pliku
+        self.toolbar.exit_button.clicked.connect(
+            self.close
+        )
+
+    # Otwieranie okna korekty błędu
+    def open_correction_dialog(self, error):
+
+        dialog = CorrectionDialog(
+            error_text=error.get("error_text"),
+            parent=self,
+            row=error.get("row"),
+            column=error.get("column"),
+            current_value=error.get("current_value")
+        )
+
+        dialog.exec()
+        dialog.deleteLater()
+
+    # Otwieranie okna statystyk
+    def open_statistics_dialog(self):
+
+        dialog = StatisticsDialog(
+            previous_statistics=self.previous_statistics,
+            latest_statistics=self.latest_statistics,
+            parent=self
+        )
+
+        dialog.exec()
+        dialog.deleteLater()
+
+    # Aktualizacja statystyk
+    def update_statistics(self, statistics):
+
+        self.previous_statistics = self.latest_statistics
+        self.latest_statistics = statistics.copy()
+
+    # Wczytywanie zawartości pliku
     def load_selected_file(self):
+
         path = self.explorer.get_selected_path()
+
         if not path or not os.path.isfile(path):
-            self.data_preview.set_text("Proszę zaznaczyć plik do wczytania.")
+            self.data_preview.set_text(
+                "Proszę zaznaczyć plik do wczytania."
+            )
             return
 
         try:
             with open(path, "r", encoding="utf-8") as f:
                 content = f.read()
+
             self.data_preview.set_text(content)
+
         except Exception as e:
-            self.data_preview.set_text(f"Błąd wczytywania pliku:\n{e}")
+            self.data_preview.set_text(
+                f"Błąd wczytywania pliku:\n{e}"
+            )

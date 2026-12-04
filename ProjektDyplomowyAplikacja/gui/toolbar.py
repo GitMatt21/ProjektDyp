@@ -27,6 +27,10 @@ class Toolbar(QToolBar):
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.addWidget(spacer)
 
-        # --- przycisk Wyjdź wyrównany do prawej ---
+        #Przycisk statystyk wyrówany do prawej
+        self.statistics_button = QPushButton("Statystyki")
+        self.addWidget(self.statistics_button)
+
+        #Przycisk Wyjdź wyrównany do prawej
         self.exit_button = QPushButton("Wyjdź")
         self.addWidget(self.exit_button)
