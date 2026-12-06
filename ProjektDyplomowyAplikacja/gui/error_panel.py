@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import (QWidget,  QVBoxLayout, QLabel, QListWidget,
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QPushButton, QFileDialog, QMessageBox )  # type: ignore
 
 from PyQt6.QtCore import Qt, pyqtSignal  # type: ignore
@@ -56,16 +56,9 @@ class ErrorPanel(QWidget):
             "status": "Oczekuje na weryfikację"
         }
 
-        # Przygotowanie opisu błędu
-        description = error_text
-
-        if row is not None:
-            description += f" | Rekord: {row}"
-
-        if column is not None:
-            description += f" | Kolumna: {column}"
-
-        item = QListWidgetItem(description)
+        item = QListWidgetItem(
+            self.get_description(error)
+        )
 
         # Przechowywanie szczegółów błędu
         item.setData(
@@ -75,15 +68,71 @@ class ErrorPanel(QWidget):
 
         self.errors.addItem(item)
 
+    # Przygotowanie opisu zgłoszenia
+    def get_description(self, error):
+
+        description = error["error_text"]
+
+        if error["row"] is not None:
+            description += f" | Rekord: {error['row']}"
+
+        if error["column"] is not None:
+            description += f" | Kolumna: {error['column']}"
+
+        if error["status"] != "Oczekuje na weryfikację":
+            description += f" | {error['status']}"
+
+        return description
+
+    # Aktualizacja statusu zgłoszenia
+    def update_error(
+        self,
+        selected_error,
+        status,
+        new_value=None
+    ):
+
+        for i in range(self.errors.count()):
+
+            item = self.errors.item(i)
+
+            error = item.data(
+                Qt.ItemDataRole.UserRole
+            )
+
+            if error == selected_error:
+
+                error["status"] = status
+                error["new_value"] = new_value
+
+                # Aktualizacja zapisanych informacji
+                item.setData(
+                    Qt.ItemDataRole.UserRole,
+                    error
+                )
+
+                # Aktualizacja opisu na liście
+                item.setText(
+                    self.get_description(error)
+                )
+
+                return True
+
+        return False
+
     # Przekazanie szczegółów wybranego błędu
     def error_clicked(self, item):
-        error = item.data(Qt.ItemDataRole.UserRole)
+
+        error = item.data(
+            Qt.ItemDataRole.UserRole
+        )
 
         if isinstance(error, dict):
             self.error_selected.emit(error)
 
     # Pobieranie informacji o wszystkich błędach
     def get_errors(self):
+
         return [
             self.errors.item(i).data(
                 Qt.ItemDataRole.UserRole
@@ -97,11 +146,13 @@ class ErrorPanel(QWidget):
         errors = self.get_errors()
 
         if not errors:
+
             QMessageBox.information(
                 self,
                 "Brak błędów",
                 "Brak błędów na liście do eksportu."
             )
+
             return
 
         timestamp = datetime.now().strftime(
@@ -130,14 +181,17 @@ class ErrorPanel(QWidget):
 
         # Generowanie raportu
         try:
+
             export_errors_report(path, errors)
 
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError) as error:
+
             QMessageBox.critical(
                 self,
                 "Błąd eksportu",
-                f"Nie udało się zapisać raportu:\n{e}"
+                f"Nie udało się zapisać raportu:\n{error}"
             )
+
             return
 
         # Potwierdzenie zapisu

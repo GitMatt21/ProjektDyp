@@ -17,6 +17,7 @@ from gui.validation_dialog import ValidationDialog
 from data.data_loader import load_csv
 from data.data_validator import validate_data
 from data.anomaly_detector import detect_anomalies
+from data.data_correction import correct_cell, remove_duplicate
 
 
 class MainWindow(QMainWindow):
@@ -111,22 +112,223 @@ class MainWindow(QMainWindow):
 
     # Czyszczenie wyników poprzedniej analizy
     def clear_analysis_results(self):
-
         self.error_panel.errors.clear()
+
 
     # Otwieranie okna korekty błędu
     def open_correction_dialog(self, error):
 
+        if self.current_data is None:
+            return
+
+        row = error.get("row")
+        column = error.get("column")
+        status = error.get("status")
+
+        # Rozpoznawanie zduplikowanego rekordu
+        is_duplicate = (
+            column is None
+            and error.get("error_text") == "Zduplikowany rekord"
+        )
+
         dialog = CorrectionDialog(
             error_text=error.get("error_text"),
             parent=self,
-            row=error.get("row"),
-            column=error.get("column"),
+            row=row,
+            column=column,
             current_value=error.get("current_value")
         )
 
-        dialog.exec()
-        dialog.deleteLater()
+        # Blokowanie ponownej korekty
+        if status != "Oczekuje na weryfikację":
+
+            dialog.editor.setReadOnly(True)
+            dialog.valid_button.setEnabled(False)
+            dialog.apply_button.setEnabled(False)
+            dialog.cancel_button.setText("Zamknij")
+
+            if error.get("new_value") is not None:
+
+                dialog.editor.setText(
+                    str(error["new_value"])
+                )
+
+        # Obsługa zduplikowanego rekordu
+        elif is_duplicate:
+
+            dialog.editor.setEnabled(False)
+
+            dialog.editor.setPlaceholderText(
+                "Zgłoszenie dotyczy całego rekordu"
+            )
+
+            dialog.valid_button.setEnabled(True)
+            dialog.apply_button.setEnabled(True)
+
+            dialog.apply_button.setText(
+                "Usuń rekord"
+            )
+
+        # Blokowanie pozostałych błędów całego rekordu
+        elif column is None:
+
+            dialog.editor.setEnabled(False)
+            dialog.valid_button.setEnabled(False)
+            dialog.apply_button.setEnabled(False)
+
+            dialog.cancel_button.setText("Zamknij")
+
+            dialog.editor.setPlaceholderText(
+                "Zgłoszenie dotyczy całego rekordu"
+            )
+
+        try:
+
+            if dialog.exec():
+
+                if status != "Oczekuje na weryfikację":
+                    return
+
+                if column is None and not is_duplicate:
+                    return
+
+                # Oznaczanie zgłoszenia jako poprawnego
+                if dialog.action == "valid":
+
+                    self.error_panel.update_error(
+                        selected_error=error,
+                        status="Uznano za poprawne"
+                    )
+
+                # Usuwanie lub poprawianie danych
+                elif dialog.action == "correct":
+
+                    if is_duplicate:
+
+                        self.delete_duplicate_record(error)
+
+                    elif column is not None:
+
+                        self.apply_data_correction(
+                            error,
+                            dialog.new_value
+                        )
+
+        finally:
+            dialog.deleteLater()
+
+        # Usuwanie zduplikowanego rekordu
+    def delete_duplicate_record(self, error):
+
+        row = error["row"]
+
+        # Potwierdzenie usunięcia rekordu
+        reply = QMessageBox.question(
+            self,
+            "Usuwanie rekordu",
+            f"Czy na pewno usunąć rekord {row}?\n\n"
+            "Rekord zostanie usunięty ze zbioru roboczego.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        # Usuwanie rekordu ze zbioru roboczego
+        try:
+
+            self.current_data = remove_duplicate(
+                self.current_data,
+                row
+            )
+
+        except ValueError as exception:
+
+            QMessageBox.warning(
+                self,
+                "Błąd usuwania",
+                str(exception)
+            )
+
+            return
+
+        # Odświeżenie tabeli danych
+        self.data_preview.refresh_data(
+            self.current_data
+        )
+
+        # Aktualizacja statusu duplikatu
+        self.error_panel.update_error(
+            selected_error=error,
+            status="Usunięto"
+        )
+
+        # Aktualizacja pozostałych zgłoszeń usuniętego rekordu
+        for other_error in self.error_panel.get_errors():
+
+            if (
+                other_error["row"] == row
+                and other_error["status"]
+                == "Oczekuje na weryfikację"
+            ):
+
+                self.error_panel.update_error(
+                    selected_error=other_error,
+                    status="Nieaktualne (rekord usunięto)"
+                )
+
+
+    # Wprowadzanie poprawki do zbioru danych
+    def apply_data_correction(self, error, new_value):
+
+        row = error["row"]
+        column = error["column"]
+
+        # Sprawdzenie i zapis nowej wartości
+        try:
+
+            row_index, column_index = correct_cell(
+                dataframe=self.current_data,
+                row=row,
+                column=column,
+                new_value=new_value,
+                rules=self.validation_rules
+            )
+
+        except ValueError as exception:
+
+            QMessageBox.warning(
+                self,
+                "Niepoprawna wartość",
+                f"Nie można zastosować poprawki:\n{exception}"
+            )
+
+            return
+
+        # Pobranie modelu tabeli
+        table_model = self.data_preview.table_model
+
+        # Pobranie indeksu poprawionej komórki
+        index = table_model.index(
+            row_index,
+            column_index
+        )
+
+        # Odświeżenie poprawionej komórki
+        table_model.dataChanged.emit(
+            index,
+            index,
+            []
+        )
+
+        # Aktualizacja informacji o błędzie
+        self.error_panel.update_error(
+            selected_error=error,
+            status="Poprawiono",
+            new_value=new_value
+        )
 
     # Otwieranie okna statystyk
     def open_statistics_dialog(self):
@@ -323,13 +525,21 @@ class MainWindow(QMainWindow):
                     for name, value in record.items()
                 )
 
-            # Dodawanie błędu wraz z jego wartościami
+            # Pobieranie pierwotnego numeru rekordu
+            if row is not None:
+
+                row = int(
+                    self.current_data.index[row - 1]
+                ) + 1
+
+            # Dodawanie błędu do panelu
             self.error_panel.add_error(
                 error_text=error["error_text"],
                 row=row,
                 column=column,
                 current_value=current_value
             )
+
 
         # Podsumowanie analizy
         QMessageBox.information(

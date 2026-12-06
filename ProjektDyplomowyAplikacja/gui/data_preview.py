@@ -93,7 +93,7 @@ class DataFrameModel(QAbstractTableModel):
             return str(column)
 
         if orientation == Qt.Orientation.Vertical:
-            return str(section + 1)
+            return str(self.dataframe.index[section] + 1)
 
         return None
 
@@ -260,3 +260,24 @@ class DataPreview(QWidget):
         )
 
         self.update_target_columns(dataframe)
+        
+
+        # Odświeżanie danych po modyfikacji zbioru
+    def refresh_data(self, dataframe):
+
+        # Zachowanie wybranej kolumny docelowej
+        target_column = self.get_target_column()
+
+        # Aktualizacja modelu tabeli
+        self.table_model.set_dataframe(dataframe)
+
+        # Przywrócenie oznaczenia kolumny docelowej
+        self.table_model.set_target_column(
+            target_column
+        )
+
+        # Aktualizacja informacji o zbiorze
+        self.info_label.setText(
+            f"Liczba rekordów: {dataframe.shape[0]} | "
+            f"Liczba kolumn: {dataframe.shape[1]}"
+        )
