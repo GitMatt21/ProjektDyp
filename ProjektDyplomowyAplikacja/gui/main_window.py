@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QMainWindow, QSplitter, QMessageBox, QFileDialog  # type: ignore
+from PyQt6.QtWidgets import (QMainWindow, QSplitter, QMessageBox, QFileDialog)  # type: ignore
 
 from PyQt6.QtCore import Qt  # type: ignore
 from PyQt6.QtGui import QIcon  # type: ignore
@@ -16,12 +16,34 @@ from gui.validation_dialog import ValidationDialog
 from gui.anomaly_review_dialog import AnomalyReviewDialog
 
 from data.data_loader import load_csv
-from data.data_validator import validate_data, create_error
+from data.data_validator import validate_data
 from data.anomaly_detector import detect_anomalies
-from data.data_correction import correct_cell, remove_duplicate, remove_record, get_row_position, format_record
+
+from data.data_correction import (
+    correct_cell,
+    remove_duplicate,
+    remove_record,
+    get_row_position,
+    format_record
+)
+
 from data.data_saver import save_csv
-from data.error_history import (PENDING, MODIFIED,ACCEPTED,
-    is_anomaly, effective_value, current_snapshot, merge_history)
+
+from data.error_history import (
+    PENDING,
+    MODIFIED,
+    ACCEPTED,
+    is_anomaly,
+    effective_value,
+    current_snapshot,
+    merge_history
+)
+
+from ml.data_preprocessor import prepare_data
+from ml.data_splitter import split_data
+from ml.model_manager import ModelManager
+from ml.model_evaluator import evaluate_model
+
 
 class MainWindow(QMainWindow):
 
@@ -146,7 +168,6 @@ class MainWindow(QMainWindow):
     def open_correction_dialog(self, error):
 
         if self.current_data is None:
-
             return
 
         row = error["row"]
@@ -247,7 +268,6 @@ class MainWindow(QMainWindow):
         if anomaly and can_edit:
 
             self.open_anomaly_review_dialog(error)
-
             return
 
         # Tworzenie standardowego okna korekty
@@ -258,10 +278,6 @@ class MainWindow(QMainWindow):
             column=column,
             current_value=current_value
         )
-
-        # Ujednolicenie nazw przycisków
-        #dialog.valid_button.setText("Zaakceptuj")
-        #dialog.apply_button.setText("Zastosuj zmianę")
 
         # Wyświetlanie zgłoszeń historycznych
         if not can_edit:
@@ -288,15 +304,11 @@ class MainWindow(QMainWindow):
 
             dialog.valid_button.setEnabled(True)
             dialog.apply_button.setEnabled(True)
-
-            dialog.apply_button.setText(
-                "Usuń rekord"
-            )
+            dialog.apply_button.setText("Usuń rekord")
 
         try:
 
             if not dialog.exec() or not can_edit:
-
                 return
 
             # Akceptacja zgłoszenia
@@ -343,7 +355,6 @@ class MainWindow(QMainWindow):
         )
 
         if reply != QMessageBox.StandardButton.Yes:
-
             return
 
         # Usuwanie rekordu ze zbioru roboczego
@@ -491,7 +502,6 @@ class MainWindow(QMainWindow):
         try:
 
             if not dialog.exec():
-
                 return
 
             # Akceptacja nietypowego rekordu
@@ -656,7 +666,6 @@ class MainWindow(QMainWindow):
         )
 
         if reply != QMessageBox.StandardButton.Yes:
-
             return
 
         # Usuwanie rekordu
@@ -767,7 +776,6 @@ class MainWindow(QMainWindow):
 
         # Przechowywanie oryginału i kopii roboczej
         self.current_path = Path(path)
-
         self.original_data = dataframe
 
         self.current_data = dataframe.copy(
@@ -776,7 +784,6 @@ class MainWindow(QMainWindow):
 
         # Zapamiętywanie formatu wczytanego zbioru
         self.loaded_separator = separator
-
         self.loaded_has_header = has_header
 
         # Wyświetlanie danych
@@ -789,9 +796,7 @@ class MainWindow(QMainWindow):
         self.clear_analysis_results()
 
         self.validation_rules = {}
-
         self.previous_statistics = None
-
         self.latest_statistics = None
 
         # Aktywowanie możliwości zapisu
@@ -863,7 +868,6 @@ class MainWindow(QMainWindow):
         try:
 
             if not dialog.exec():
-
                 return
 
             path = Path(
@@ -944,12 +948,87 @@ class MainWindow(QMainWindow):
                 if self.validation_rules != dialog.rules:
 
                     self.validation_rules = dialog.rules
-
                     self.invalidate_analysis()
 
         finally:
 
             dialog.deleteLater()
+
+    # Trenowanie i ocena klasyfikatora
+    def train_classifier(
+        self,
+        selected_model,
+        target_column,
+        detected_errors
+    ):
+
+        # Przygotowanie cech i etykiet
+        prepared = prepare_data(
+            dataframe=self.current_data,
+            target_column=target_column,
+            rules=self.validation_rules
+        )
+
+        # Stratyfikowany podział danych
+        split = split_data(
+            prepared,
+            test_size=0.30,
+            random_state=42
+        )
+
+        # Inicjalizacja wybranego klasyfikatora
+        manager = ModelManager(
+            prepared_data=prepared,
+            model_name=selected_model,
+            random_state=42
+        )
+
+        # Trenowanie na zbiorze uczącym
+        manager.train(
+            split.X_train,
+            split.y_train
+        )
+
+        # Ocena modelu na zbiorze testowym
+        results = evaluate_model(
+            manager,
+            split.X_test,
+            split.y_test
+        )
+
+        # Przygotowanie statystyk modelu
+        statistics = {
+            "model": selected_model,
+            "dataset": self.current_path.name,
+            "detected_errors": detected_errors,
+            **results
+        }
+
+        # Przygotowanie podsumowania klasyfikacji
+        message = (
+            "Trenowanie i ocena zakończone.\n"
+            f"Rekordy uczące: {len(split.X_train)}\n"
+            f"Rekordy testowe: {len(split.X_test)}\n"
+            f"Pominięte rekordy bez etykiet: "
+            f"{len(prepared.excluded_rows)}\n"
+            f"Accuracy: {results['accuracy']:.4f}\n"
+            f"F1 macro: {results['f1']:.4f}\n"
+            "Pełne wyniki dostępne w oknie Statystyki."
+        )
+
+        # Informacja o nakładaniu się identycznych cech
+        if split.overlapping_test_rows:
+
+            message += (
+                "\n\nUwaga: identyczne cechy w treningu i teście: "
+                f"{split.overlapping_test_rows} rekordów testowych. "
+                "Wynik może być zawyżony."
+            )
+
+        # Zapisanie wyników po zakończonej ocenie
+        self.update_statistics(statistics)
+
+        return message
 
     # Rozpoczynanie analizy danych
     def start_analysis(self):
@@ -1000,7 +1079,6 @@ class MainWindow(QMainWindow):
                 )
 
                 anomaly_count = len(anomalies)
-
                 errors.extend(anomalies)
 
                 anomaly_ran = True
@@ -1016,13 +1094,34 @@ class MainWindow(QMainWindow):
                     f"Wykrywanie anomalii pominięto:\n{error}"
                 )
 
+        # Trenowanie modeli klasyfikacyjnych
+        elif selected_model in (
+            "Random Forest",
+            "Logistic Regression"
+        ):
+
+            try:
+
+                analysis_message = self.train_classifier(
+                    selected_model,
+                    target_column,
+                    validation_count
+                )
+
+            except (ValueError, TypeError, OverflowError) as error:
+
+                analysis_message = (
+                    f"Trenowanie pominięto lub nie powiodło się:\n"
+                    f"{error}\n\n"
+                    "Statystyki pozostają bez zmian."
+                )
+
+        # Obsługa nieobsługiwanego modelu
         else:
 
-            # Modele klasyfikacyjne zostaną podłączone w V0.5
             analysis_message = (
-                "Wykonano wyłącznie walidację regułową.\n"
-                "Trenowanie modeli klasyfikacyjnych "
-                "nie jest jeszcze dostępne."
+                "Nieobsługiwany model. "
+                "Wykonano walidację regułową."
             )
 
         # Sortowanie błędów według numeru rekordu

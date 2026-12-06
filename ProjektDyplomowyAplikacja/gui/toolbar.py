@@ -46,7 +46,6 @@ class Toolbar(QToolBar):
         self.model_select.addItems([
             "Random Forest",
             "Logistic Regression",
-            "SVM",
             "Isolation Forest"
         ])
 
