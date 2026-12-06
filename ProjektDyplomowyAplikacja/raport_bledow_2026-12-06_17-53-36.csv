@@ -1,0 +1,8 @@
+﻿ID;Informacje o błędzie;Rekord;Kolumna;Obecna wartość;Nowa wartość;Status
+1;Podejrzenie anomalii (Isolation Forest, wynik: -0.0102);1;;age: '30' | hours-per-week: '36' | income: '0';;Oczekuje na weryfikację
+2;Podejrzenie anomalii (Isolation Forest, wynik: -0.3097);12;;age: '32' | hours-per-week: '7' | income: '1';;Oczekuje na weryfikację
+3;Podejrzenie anomalii (Isolation Forest, wynik: -0.2135);19;;age: '3' | hours-per-week: '39' | income: '0';;Oczekuje na weryfikację
+4;Podejrzenie anomalii (Isolation Forest, wynik: -0.0138);46;;age: '39' | hours-per-week: '36' | income: '1';;Oczekuje na weryfikację
+5;Podejrzenie anomalii (Isolation Forest, wynik: -0.2728);51;;age: '95' | hours-per-week: '40' | income: '1';;Usunięto
+6;Brak wartości;52;age;?;;Oczekuje na weryfikację
+7;Zduplikowany rekord;53;;age: '30' | hours-per-week: '36' | income: '0';;Oczekuje na weryfikację

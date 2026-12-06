@@ -16,6 +16,22 @@ def get_row_position(dataframe, row):
     return int(dataframe.index.get_loc(row - 1))
 
 
+# Pobieranie wartości całego rekordu
+def format_record(dataframe, row):
+
+    row_index = get_row_position(
+        dataframe,
+        row
+    )
+
+    record = dataframe.iloc[row_index]
+
+    return " | ".join(
+        f"{column}: {value!r}"
+        for column, value in record.items()
+    )
+
+
 # Korekta pojedynczej komórki
 def correct_cell(
     dataframe,
@@ -36,6 +52,7 @@ def correct_cell(
 
     # Sprawdzenie, czy wartość została zmieniona
     if str(dataframe.iat[row_index, column_index]) == new_value:
+
         raise ValueError(
             "Nowa wartość jest identyczna z obecną."
         )
@@ -48,7 +65,7 @@ def correct_cell(
 
     candidate.iat[0, 0] = new_value
 
-    # Pobranie reguł dla poprawianej kolumny
+    # Pobranie reguł poprawianej kolumny
     column_rules = (
         {column: rules[column]}
         if column in rules
@@ -73,19 +90,26 @@ def correct_cell(
     return row_index, column_index
 
 
+# Usuwanie rekordu ze zbioru danych
+def remove_record(dataframe, row):
+
+    get_row_position(dataframe, row)
+
+    return dataframe.drop(index=row - 1)
+
+
 # Usuwanie zduplikowanego rekordu
 def remove_duplicate(dataframe, row):
 
-    # Pobieranie aktualnej pozycji rekordu
     row_index = get_row_position(dataframe, row)
 
-    # Ponowne sprawdzenie, czy rekord jest duplikatem
+    # Ponowne sprawdzenie duplikatu
     duplicate_mask = dataframe.duplicated(keep="first")
 
     if not duplicate_mask.iloc[row_index]:
+
         raise ValueError(
             "Rekord nie jest już duplikatem."
         )
 
-    # Usunięcie rekordu z zachowaniem indeksów
-    return dataframe.drop(index=row - 1)
+    return remove_record(dataframe, row)
