@@ -1,10 +1,25 @@
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QPushButton, QFileDialog, QMessageBox, QCheckBox )  # type: ignore
+from PyQt6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QFileDialog,
+    QMessageBox,
+    QCheckBox
+)  # type: ignore
 
 from PyQt6.QtCore import Qt, pyqtSignal  # type: ignore
 from datetime import datetime
 
 from utils.report_logger import export_errors_report
+
+from data.error_history import (
+    PENDING,
+    MODIFIED,
+    ACCEPTED
+)
 
 
 class ErrorPanel(QWidget):
@@ -41,7 +56,7 @@ class ErrorPanel(QWidget):
 
         layout.addWidget(self.errors)
 
-        # Obsługa widoczności zaakceptowanych zgłoszeń
+        # Obsługa każdej zmiany stanu checkboxa
         self.show_accepted_checkbox.toggled.connect(
             self.update_error_visibility
         )
@@ -72,7 +87,7 @@ class ErrorPanel(QWidget):
             "column": column,
             "current_value": current_value,
             "new_value": None,
-            "status": "Oczekuje na weryfikację"
+            "status": PENDING
         }
 
         self.add_error_item(error)
@@ -84,7 +99,6 @@ class ErrorPanel(QWidget):
             self.get_description(error)
         )
 
-        # Przechowywanie szczegółów zgłoszenia
         item.setData(
             Qt.ItemDataRole.UserRole,
             error
@@ -92,13 +106,13 @@ class ErrorPanel(QWidget):
 
         self.errors.addItem(item)
 
-        # Ustawienie widoczności zgłoszenia
-        item.setHidden(
-            error["status"] == "Uznano za poprawne"
-            and not self.show_accepted_checkbox.isChecked()
+        # Ustawianie widoczności nowego zgłoszenia
+        self.apply_item_visibility(
+            item,
+            self.show_accepted_checkbox.isChecked()
         )
 
-    # Wyświetlanie kompletnej listy zgłoszeń
+    # Wyświetlanie kompletnej historii
     def set_errors(self, errors):
 
         self.errors.setUpdatesEnabled(False)
@@ -115,6 +129,11 @@ class ErrorPanel(QWidget):
 
             self.errors.setUpdatesEnabled(True)
 
+        # Przywrócenie właściwej widoczności zgłoszeń
+        self.update_error_visibility(
+            self.show_accepted_checkbox.isChecked()
+        )
+
     # Przygotowanie opisu zgłoszenia
     def get_description(self, error):
 
@@ -128,17 +147,77 @@ class ErrorPanel(QWidget):
 
             description += f" | Kolumna: {error['column']}"
 
-        if error["status"] != "Oczekuje na weryfikację":
+        if error["status"] != PENDING:
 
             description += f" | {error['status']}"
 
+        # Oznaczanie historycznych modyfikacji
+        if (
+            error["status"] == MODIFIED
+            and not error.get("active", True)
+        ):
+
+            description += " (historia)"
+
         return description
 
-    # Aktualizacja widoczności zaakceptowanych zgłoszeń
-    def update_error_visibility(self):
+    # Ustawianie widoczności pojedynczego zgłoszenia
+    def apply_item_visibility(
+        self,
+        item,
+        show_accepted
+    ):
 
-        show_accepted = (
-            self.show_accepted_checkbox.isChecked()
+        error = item.data(
+            Qt.ItemDataRole.UserRole
+        )
+
+        if not isinstance(error, dict):
+
+            return
+
+        accepted = (
+            error["status"] == ACCEPTED
+        )
+
+        # Ukrywanie wyłącznie zaakceptowanych zgłoszeń
+        item.setHidden(
+            accepted and not show_accepted
+        )
+
+    # Aktualizacja widoczności wszystkich zgłoszeń
+    def update_error_visibility(self, checked):
+
+        self.errors.setUpdatesEnabled(False)
+
+        try:
+
+            for i in range(self.errors.count()):
+
+                item = self.errors.item(i)
+
+                self.apply_item_visibility(
+                    item,
+                    checked
+                )
+
+        finally:
+
+            self.errors.setUpdatesEnabled(True)
+
+        # Odświeżenie widoku listy
+        self.errors.viewport().update()
+
+    # Aktualizacja statusu zgłoszenia
+    def update_error(
+        self,
+        selected_error,
+        status,
+        new_value=None
+    ):
+
+        selected_id = selected_error.get(
+            "history_id"
         )
 
         for i in range(self.errors.count()):
@@ -149,58 +228,64 @@ class ErrorPanel(QWidget):
                 Qt.ItemDataRole.UserRole
             )
 
-            accepted = (
-                error["status"] == "Uznano za poprawne"
-            )
+            # Rozpoznawanie zgłoszenia na podstawie identyfikatora
+            if selected_id is not None:
 
-            item.setHidden(
-                accepted and not show_accepted
-            )
+                matches = (
+                    error.get("history_id") == selected_id
+                )
 
-    # Aktualizacja statusu zgłoszenia
-    def update_error(
-        self,
-        selected_error,
-        status,
-        new_value=None
-    ):
+            else:
 
-        for i in range(self.errors.count()):
+                matches = error == selected_error
 
-            item = self.errors.item(i)
+            if not matches:
 
-            error = item.data(
-                Qt.ItemDataRole.UserRole
-            )
+                continue
 
-            if error == selected_error:
+            # Aktualizacja statusu zgłoszenia
+            error["status"] = status
 
-                # Aktualizacja statusu i nowej wartości
-                error["status"] = status
+            # Zachowanie ostatniej zmodyfikowanej wartości
+            if new_value is not None:
+
                 error["new_value"] = new_value
 
-                # Aktualizacja zapisanych informacji
-                item.setData(
-                    Qt.ItemDataRole.UserRole,
-                    error
-                )
+            # Określenie możliwości dalszej edycji
+            error["active"] = status in (
+                PENDING,
+                MODIFIED
+            )
 
-                # Aktualizacja opisu zgłoszenia
-                item.setText(
-                    self.get_description(error)
-                )
+            # Zapamiętywanie decyzji użytkownika
+            error["acceptance_active"] = (
+                status == ACCEPTED
+            )
 
-                # Aktualizacja widoczności zgłoszenia
-                item.setHidden(
-                    status == "Uznano za poprawne"
-                    and not self.show_accepted_checkbox.isChecked()
-                )
+            # Aktualizacja zapisanych informacji
+            item.setData(
+                Qt.ItemDataRole.UserRole,
+                error
+            )
 
-                return True
+            # Aktualizacja opisu zgłoszenia
+            item.setText(
+                self.get_description(error)
+            )
+
+            # Aktualizacja widoczności zgłoszenia
+            self.apply_item_visibility(
+                item,
+                self.show_accepted_checkbox.isChecked()
+            )
+
+            self.errors.viewport().update()
+
+            return True
 
         return False
 
-    # Przekazanie szczegółów wybranego błędu
+    # Przekazanie szczegółów wybranego zgłoszenia
     def error_clicked(self, item):
 
         error = item.data(
@@ -211,7 +296,7 @@ class ErrorPanel(QWidget):
 
             self.error_selected.emit(error)
 
-    # Pobieranie informacji o wszystkich zgłoszeniach
+    # Pobieranie wszystkich zgłoszeń
     def get_errors(self):
 
         return [
@@ -260,11 +345,17 @@ class ErrorPanel(QWidget):
         dialog.setDefaultSuffix("csv")
         dialog.selectFile(default_name)
 
-        if not dialog.exec():
+        try:
 
-            return
+            if not dialog.exec():
 
-        path = dialog.selectedFiles()[0]
+                return
+
+            path = dialog.selectedFiles()[0]
+
+        finally:
+
+            dialog.deleteLater()
 
         # Generowanie raportu
         try:

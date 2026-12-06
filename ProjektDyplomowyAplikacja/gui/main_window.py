@@ -20,6 +20,8 @@ from data.data_validator import validate_data, create_error
 from data.anomaly_detector import detect_anomalies
 from data.data_correction import correct_cell, remove_duplicate, remove_record, get_row_position, format_record
 from data.data_saver import save_csv
+from data.error_history import (PENDING, MODIFIED,ACCEPTED,
+    is_anomaly, effective_value, current_snapshot, merge_history)
 
 class MainWindow(QMainWindow):
 
@@ -45,6 +47,9 @@ class MainWindow(QMainWindow):
 
         # Przechowywanie reguł walidacji
         self.validation_rules = {}
+
+        # Informacja o aktualności konfiguracji analizy
+        self.analysis_dirty = True
 
         # Przechowywanie statystyk
         self.previous_statistics = None
@@ -90,7 +95,7 @@ class MainWindow(QMainWindow):
         )
 
         self.toolbar.save_button.clicked.connect(
-        self.save_current_dataset
+            self.save_current_dataset
         )
 
         self.toolbar.start_button.clicked.connect(
@@ -109,120 +114,156 @@ class MainWindow(QMainWindow):
             self.close
         )
 
-        # Czyszczenie wyników po zmianie modelu
+        # Aktualizacja stanu analizy po zmianie modelu
         self.toolbar.model_select.currentIndexChanged.connect(
-            self.clear_analysis_results
+            self.invalidate_analysis
         )
 
-        # Czyszczenie wyników po zmianie kolumny docelowej
+        # Aktualizacja stanu analizy po zmianie kolumny docelowej
         self.data_preview.target_select.currentIndexChanged.connect(
-            self.clear_analysis_results
+            self.invalidate_analysis
         )
 
-    # Czyszczenie wyników poprzedniej analizy
+    # Czyszczenie historii przy wczytaniu zbioru
     def clear_analysis_results(self):
+
         self.error_panel.errors.clear()
+        self.error_panel.setToolTip("")
 
+        self.analysis_dirty = True
 
-    # Otwieranie okna korekty błędu
+    # Oznaczanie konfiguracji analizy jako nieaktualnej
+    def invalidate_analysis(self, *_):
+
+        self.analysis_dirty = True
+
+        self.error_panel.setToolTip(
+            "Zmieniono konfigurację. "
+            "Rozpocznij ponowną analizę danych."
+        )
+
+    # Otwieranie okna korekty zgłoszenia
     def open_correction_dialog(self, error):
 
         if self.current_data is None:
+
             return
 
-        row = error.get("row")
-        column = error.get("column")
-        status = error.get("status")
+        row = error["row"]
+        column = error["column"]
+        status = error["status"]
 
         # Rozpoznawanie anomalii całego rekordu
-        is_anomaly = (
-            column is None
-            and error["error_text"].startswith(
-                "Podejrzenie anomalii"
-            )
-        )
-
-        # Otwieranie okna weryfikacji anomalii
-        if is_anomaly and status in (
-            "Oczekuje na weryfikację",
-            "Poprawiono"
-        ):
-
-            self.open_anomaly_review_dialog(error)
-            return
+        anomaly = is_anomaly(error)
 
         # Rozpoznawanie zduplikowanego rekordu
-        is_duplicate = (
+        duplicate = (
             column is None
             and error["error_text"] == "Zduplikowany rekord"
         )
 
-        # Sprawdzenie możliwości korekty zgłoszenia
+        # Sprawdzenie możliwości edycji zgłoszenia
         can_edit = (
-            status == "Oczekuje na weryfikację"
-            or (
+            error.get("active", False)
+            and status in (PENDING, MODIFIED)
+            and (
                 column is not None
-                and status == "Poprawiono"
+                or anomaly
+                or duplicate
             )
         )
 
-        current_value = error.get("current_value")
+        current_value = error["current_value"]
 
-        # Pobieranie aktualnej wartości poprawianej komórki
-        if can_edit and column is not None:
+        # Sprawdzenie aktualności zgłoszenia
+        if can_edit:
 
-            try:
-
-                row_index = get_row_position(
-                    self.current_data,
-                    row
-                )
-
-                value = self.current_data.iloc[
-                    row_index
-                ][column]
-
-                current_value = create_error(
-                    error["error_text"],
-                    row,
-                    column,
-                    value
-                )["current_value"]
-
-                # Sprawdzenie wartości po ostatniej korekcie
-                expected_value = (
-                    error["new_value"]
-                    if error.get("new_value") is not None
-                    else error["current_value"]
-                )
-
-                if current_value != expected_value:
-
-                    raise ValueError(
-                        "Wartość komórki uległa zmianie. "
-                        "Przeprowadź ponowną analizę."
-                    )
-
-            except (ValueError, KeyError) as exception:
+            if self.analysis_dirty:
 
                 QMessageBox.warning(
                     self,
-                    "Nieaktualne zgłoszenie",
-                    str(exception)
+                    "Nieaktualna analiza",
+                    "Zmieniono konfigurację analizy.\n"
+                    "Najpierw przeprowadź ponowną analizę."
                 )
 
                 return
 
-        # Tworzenie okna korekty
+            try:
+
+                # Pobieranie aktualnej wartości
+                current_value = current_snapshot(
+                    self.current_data,
+                    error
+                )
+
+                # Porównanie z ostatnią zapisaną wartością
+                if current_value != effective_value(error):
+
+                    raise ValueError(
+                        "Wartości rekordu uległy zmianie."
+                    )
+
+                # Sprawdzenie aktualności duplikatu
+                if duplicate:
+
+                    position = get_row_position(
+                        self.current_data,
+                        row
+                    )
+
+                    duplicate_mask = (
+                        self.current_data.duplicated(
+                            keep="first"
+                        )
+                    )
+
+                    if not duplicate_mask.iloc[position]:
+
+                        raise ValueError(
+                            "Rekord nie jest już duplikatem."
+                        )
+
+            except ValueError as exception:
+
+                # Zachowanie historii wykonanych modyfikacji
+                if status == PENDING:
+
+                    self.error_panel.update_error(
+                        selected_error=error,
+                        status="Nieaktualne (zmieniono dane)"
+                    )
+
+                QMessageBox.warning(
+                    self,
+                    "Nieaktualne zgłoszenie",
+                    f"{exception}\n\n"
+                    "Przeprowadź ponowną analizę."
+                )
+
+                return
+
+        # Otwieranie okna weryfikacji anomalii
+        if anomaly and can_edit:
+
+            self.open_anomaly_review_dialog(error)
+
+            return
+
+        # Tworzenie standardowego okna korekty
         dialog = CorrectionDialog(
-            error_text=error.get("error_text"),
+            error_text=error["error_text"],
             parent=self,
             row=row,
             column=column,
             current_value=current_value
         )
 
-        # Blokowanie korekty zakończonych zgłoszeń
+        # Ujednolicenie nazw przycisków
+        #dialog.valid_button.setText("Zaakceptuj")
+        #dialog.apply_button.setText("Zastosuj zmianę")
+
+        # Wyświetlanie zgłoszeń historycznych
         if not can_edit:
 
             dialog.editor.setReadOnly(True)
@@ -237,7 +278,7 @@ class MainWindow(QMainWindow):
                 )
 
         # Obsługa zduplikowanego rekordu
-        elif is_duplicate:
+        elif duplicate:
 
             dialog.editor.setEnabled(False)
 
@@ -252,53 +293,37 @@ class MainWindow(QMainWindow):
                 "Usuń rekord"
             )
 
-        # Blokowanie pozostałych zgłoszeń całego rekordu
-        elif column is None:
-
-            dialog.editor.setEnabled(False)
-            dialog.valid_button.setEnabled(False)
-            dialog.apply_button.setEnabled(False)
-
-            dialog.cancel_button.setText("Zamknij")
-
-            dialog.editor.setPlaceholderText(
-                "Zgłoszenie dotyczy całego rekordu"
-            )
-
         try:
 
-            if dialog.exec():
+            if not dialog.exec() or not can_edit:
 
-                if not can_edit:
-                    return
+                return
 
-                if column is None and not is_duplicate:
-                    return
+            # Akceptacja zgłoszenia
+            if dialog.action == "valid":
 
-                # Oznaczanie zgłoszenia jako poprawnego
-                if dialog.action == "valid":
+                self.error_panel.update_error(
+                    selected_error=error,
+                    status=ACCEPTED,
+                    new_value=error.get("new_value")
+                )
 
-                    self.error_panel.update_error(
-                        selected_error=error,
-                        status="Uznano za poprawne",
-                        new_value=error.get("new_value")
+            # Modyfikacja wartości lub usunięcie rekordu
+            elif dialog.action == "correct":
+
+                if duplicate:
+
+                    self.delete_duplicate_record(error)
+
+                elif column is not None:
+
+                    self.apply_data_correction(
+                        error,
+                        dialog.new_value
                     )
 
-                # Usuwanie lub poprawianie danych
-                elif dialog.action == "correct":
-
-                    if is_duplicate:
-
-                        self.delete_duplicate_record(error)
-
-                    elif column is not None:
-
-                        self.apply_data_correction(
-                            error,
-                            dialog.new_value
-                        )
-
         finally:
+
             dialog.deleteLater()
 
     # Usuwanie zduplikowanego rekordu
@@ -318,6 +343,7 @@ class MainWindow(QMainWindow):
         )
 
         if reply != QMessageBox.StandardButton.Yes:
+
             return
 
         # Usuwanie rekordu ze zbioru roboczego
@@ -354,8 +380,7 @@ class MainWindow(QMainWindow):
 
             if (
                 other_error["row"] == row
-                and other_error["status"]
-                == "Oczekuje na weryfikację"
+                and other_error["status"] == PENDING
             ):
 
                 self.error_panel.update_error(
@@ -369,7 +394,7 @@ class MainWindow(QMainWindow):
         row = error["row"]
 
         # Sprawdzenie aktualności konfiguracji analizy
-        if getattr(self, "analysis_dirty", False):
+        if self.analysis_dirty:
 
             QMessageBox.warning(
                 self,
@@ -392,12 +417,8 @@ class MainWindow(QMainWindow):
                 row
             )
 
-            # Pobieranie wartości po ostatniej korekcie
-            expected_record = (
-                error["new_value"]
-                if error.get("new_value") is not None
-                else error["current_value"]
-            )
+            # Pobieranie wartości po ostatniej modyfikacji
+            expected_record = effective_value(error)
 
             # Sprawdzenie aktualności zgłoszenia
             if current_record != expected_record:
@@ -418,18 +439,14 @@ class MainWindow(QMainWindow):
             return
 
         # Sprawdzenie nowszych zgłoszeń tego samego rekordu
-        if error["status"] == "Poprawiono":
+        if error["status"] == MODIFIED:
 
             for other_error in self.error_panel.get_errors():
 
                 if (
                     other_error["row"] == row
-                    and other_error["column"] is None
-                    and other_error["error_text"].startswith(
-                        "Podejrzenie anomalii"
-                    )
-                    and other_error["status"]
-                    == "Oczekuje na weryfikację"
+                    and is_anomaly(other_error)
+                    and other_error["status"] == PENDING
                 ):
 
                     QMessageBox.warning(
@@ -445,11 +462,12 @@ class MainWindow(QMainWindow):
             row_index
         ].copy()
 
+        # Pobieranie kolumny docelowej
         target_column = (
             self.data_preview.get_target_column()
         )
 
-        # Wybór cech dostępnych do korekty
+        # Wybór cech dostępnych do modyfikacji
         editable_columns = [
             column
             for column, rule in self.validation_rules.items()
@@ -457,6 +475,7 @@ class MainWindow(QMainWindow):
             and rule["type"] in ("integer", "number")
         ]
 
+        # Tworzenie okna weryfikacji anomalii
         dialog = AnomalyReviewDialog(
             error_text=error["error_text"],
             row=row,
@@ -465,9 +484,14 @@ class MainWindow(QMainWindow):
             parent=self
         )
 
+        # Ujednolicenie nazw przycisków
+        dialog.valid_button.setText("Zaakceptuj")
+        dialog.apply_button.setText("Zastosuj zmianę")
+
         try:
 
             if not dialog.exec():
+
                 return
 
             # Akceptacja nietypowego rekordu
@@ -475,11 +499,11 @@ class MainWindow(QMainWindow):
 
                 self.error_panel.update_error(
                     selected_error=error,
-                    status="Uznano za poprawne",
+                    status=ACCEPTED,
                     new_value=error.get("new_value")
                 )
 
-            # Korekta wybranej komórki
+            # Modyfikacja wybranej komórki
             elif dialog.action == "correct":
 
                 self.apply_anomaly_correction(
@@ -494,10 +518,10 @@ class MainWindow(QMainWindow):
                 self.delete_anomaly_record(error)
 
         finally:
+
             dialog.deleteLater()
 
-
-    # Wprowadzanie poprawki do zbioru danych
+    # Modyfikacja pojedynczej komórki
     def apply_data_correction(self, error, new_value):
 
         row = error["row"]
@@ -519,7 +543,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 "Niepoprawna wartość",
-                f"Nie można zastosować poprawki:\n{exception}"
+                f"Nie można zastosować zmiany:\n{exception}"
             )
 
             return
@@ -527,27 +551,27 @@ class MainWindow(QMainWindow):
         # Pobranie modelu tabeli
         table_model = self.data_preview.table_model
 
-        # Pobranie indeksu poprawionej komórki
+        # Pobranie indeksu zmodyfikowanej komórki
         index = table_model.index(
             row_index,
             column_index
         )
 
-        # Odświeżenie poprawionej komórki
+        # Odświeżenie zmodyfikowanej komórki
         table_model.dataChanged.emit(
             index,
             index,
             []
         )
 
-        # Aktualizacja informacji o błędzie
+        # Aktualizacja informacji o zgłoszeniu
         self.error_panel.update_error(
             selected_error=error,
-            status="Poprawiono",
+            status=MODIFIED,
             new_value=new_value
         )
 
-        # Korekta komórki w podejrzanym rekordzie
+    # Modyfikacja komórki w podejrzanym rekordzie
     def apply_anomaly_correction(
         self,
         error,
@@ -573,12 +597,12 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 "Niepoprawna wartość",
-                f"Nie można zastosować poprawki:\n{exception}"
+                f"Nie można zastosować zmiany:\n{exception}"
             )
 
             return
 
-        # Odświeżenie poprawionej komórki
+        # Odświeżenie zmodyfikowanej komórki
         table_model = self.data_preview.table_model
 
         index = table_model.index(
@@ -592,8 +616,8 @@ class MainWindow(QMainWindow):
             []
         )
 
-        # Pobieranie wartości całego rekordu po korekcie
-        corrected_record = format_record(
+        # Pobieranie wartości całego rekordu po modyfikacji
+        modified_record = format_record(
             self.current_data,
             row
         )
@@ -601,19 +625,20 @@ class MainWindow(QMainWindow):
         # Aktualizacja zgłoszenia
         self.error_panel.update_error(
             selected_error=error,
-            status="Poprawiono",
-            new_value=corrected_record
+            status=MODIFIED,
+            new_value=modified_record
         )
 
+        # Informacja o zastosowaniu zmiany
         QMessageBox.information(
             self,
-            "Korekta zakończona",
-            "Wartość została poprawiona.\n\n"
+            "Modyfikacja zakończona",
+            "Wartość została zmodyfikowana.\n\n"
             "Ponowna analiza pozwoli sprawdzić, "
             "czy rekord nadal jest wykrywany jako anomalia."
         )
 
-        # Usuwanie podejrzanego rekordu
+    # Usuwanie podejrzanego rekordu
     def delete_anomaly_record(self, error):
 
         row = error["row"]
@@ -631,6 +656,7 @@ class MainWindow(QMainWindow):
         )
 
         if reply != QMessageBox.StandardButton.Yes:
+
             return
 
         # Usuwanie rekordu
@@ -668,15 +694,13 @@ class MainWindow(QMainWindow):
 
             if (
                 other_error["row"] == row
-                and other_error["status"]
-                == "Oczekuje na weryfikację"
+                and other_error["status"] == PENDING
             ):
 
                 self.error_panel.update_error(
                     selected_error=other_error,
                     status="Nieaktualne (rekord usunięto)"
                 )
-
 
     # Otwieranie okna statystyk
     def open_statistics_dialog(self):
@@ -687,8 +711,13 @@ class MainWindow(QMainWindow):
             parent=self
         )
 
-        dialog.exec()
-        dialog.deleteLater()
+        try:
+
+            dialog.exec()
+
+        finally:
+
+            dialog.deleteLater()
 
     # Aktualizacja statystyk
     def update_statistics(self, statistics):
@@ -768,7 +797,7 @@ class MainWindow(QMainWindow):
         # Aktywowanie możliwości zapisu
         self.toolbar.save_button.setEnabled(True)
 
-        # Zapisywanie zmodyfikowanego zbioru danych
+    # Zapisywanie zmodyfikowanego zbioru danych
     def save_current_dataset(self):
 
         # Sprawdzenie dostępności danych
@@ -888,7 +917,6 @@ class MainWindow(QMainWindow):
             "Oryginalny plik pozostaje niezmieniony."
         )
 
-
     # Otwieranie okna reguł walidacji
     def open_validation_dialog(self):
 
@@ -908,14 +936,20 @@ class MainWindow(QMainWindow):
             parent=self
         )
 
-        if dialog.exec():
+        try:
 
-            if self.validation_rules != dialog.rules:
+            if dialog.exec():
 
-                self.validation_rules = dialog.rules
-                self.clear_analysis_results()
+                # Sprawdzenie zmian konfiguracji
+                if self.validation_rules != dialog.rules:
 
-        dialog.deleteLater()
+                    self.validation_rules = dialog.rules
+
+                    self.invalidate_analysis()
+
+        finally:
+
+            dialog.deleteLater()
 
     # Rozpoczynanie analizy danych
     def start_analysis(self):
@@ -931,8 +965,15 @@ class MainWindow(QMainWindow):
 
             return
 
-        # Pobieranie modelu z paska narzędzi
-        selected_model = self.toolbar.get_selected_model()
+        # Pobieranie wybranego modelu
+        selected_model = (
+            self.toolbar.get_selected_model()
+        )
+
+        # Pobieranie kolumny docelowej
+        target_column = (
+            self.data_preview.get_target_column()
+        )
 
         # Walidacja regułowa
         errors = validate_data(
@@ -943,12 +984,11 @@ class MainWindow(QMainWindow):
         validation_count = len(errors)
         anomaly_count = 0
 
+        # Informacja o uruchomieniu detektora anomalii
+        anomaly_ran = False
+
         # Uruchamianie Isolation Forest
         if selected_model == "Isolation Forest":
-
-            target_column = (
-                self.data_preview.get_target_column()
-            )
 
             try:
 
@@ -960,7 +1000,10 @@ class MainWindow(QMainWindow):
                 )
 
                 anomaly_count = len(anomalies)
+
                 errors.extend(anomalies)
+
+                anomaly_ran = True
 
                 analysis_message = (
                     f"Rekordy analizowane przez "
@@ -987,10 +1030,9 @@ class MainWindow(QMainWindow):
             key=lambda error: error["row"]
         )
 
-        # Czyszczenie wyników poprzedniej analizy
-        self.clear_analysis_results()
+        # Przygotowanie listy aktualnie wykrytych zgłoszeń
+        detected_errors = []
 
-        # Wyświetlanie wykrytych błędów
         for error in errors:
 
             row = error["row"]
@@ -1000,7 +1042,9 @@ class MainWindow(QMainWindow):
             # Pobieranie wartości całego rekordu
             if column is None and row is not None:
 
-                record = self.current_data.iloc[row - 1]
+                record = self.current_data.iloc[
+                    row - 1
+                ]
 
                 current_value = " | ".join(
                     f"{name}: {value!r}"
@@ -1014,14 +1058,46 @@ class MainWindow(QMainWindow):
                     self.current_data.index[row - 1]
                 ) + 1
 
-            # Dodawanie błędu do panelu
-            self.error_panel.add_error(
-                error_text=error["error_text"],
-                row=row,
-                column=column,
-                current_value=current_value
+            # Przygotowanie zgłoszenia
+            detected_error = {
+                "error_text": error["error_text"],
+                "row": row,
+                "column": column,
+                "current_value": current_value
+            }
+
+            detected_errors.append(
+                detected_error
             )
 
+        # Pobieranie historii poprzednich analiz
+        previous_errors = (
+            self.error_panel.get_errors()
+        )
+
+        # Łączenie historii z bieżącymi wynikami
+        history, new_count, accepted_count = merge_history(
+            previous=previous_errors,
+            detected=detected_errors,
+            dataframe=self.current_data,
+            rules=self.validation_rules,
+            target_column=target_column,
+            anomaly_ran=anomaly_ran
+        )
+
+        # Wyświetlanie kompletnej historii zgłoszeń
+        self.error_panel.set_errors(history)
+
+        # Aktualizacja stanu analizy
+        self.analysis_dirty = False
+
+        self.error_panel.setToolTip("")
+
+        # Obliczanie liczby oczekujących zgłoszeń
+        pending_count = sum(
+            error["status"] == PENDING
+            for error in history
+        )
 
         # Podsumowanie analizy
         QMessageBox.information(
@@ -1029,7 +1105,10 @@ class MainWindow(QMainWindow):
             "Analiza zakończona",
             f"Wybrany model: {selected_model}\n\n"
             f"Błędy regułowe: {validation_count}\n"
-            f"Podejrzenia anomalii: {anomaly_count}\n"
-            f"Liczba wszystkich zgłoszeń: {len(errors)}\n\n"
+            f"Podejrzenia anomalii: {anomaly_count}\n\n"
+            f"Nowe zgłoszenia: {new_count}\n"
+            f"Wcześniej zaakceptowane: {accepted_count}\n"
+            f"Oczekujące na weryfikację: {pending_count}\n"
+            f"Wszystkie zgłoszenia w historii: {len(history)}\n\n"
             f"{analysis_message}"
         )
