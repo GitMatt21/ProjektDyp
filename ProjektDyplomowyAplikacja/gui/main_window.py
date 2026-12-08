@@ -1,5 +1,4 @@
 from PyQt6.QtWidgets import (QMainWindow, QSplitter, QMessageBox, QFileDialog)  # type: ignore
-
 from PyQt6.QtCore import Qt  # type: ignore
 from PyQt6.QtGui import QIcon  # type: ignore
 
@@ -14,35 +13,22 @@ from gui.correction_dialog import CorrectionDialog
 from gui.statistics_dialog import StatisticsDialog
 from gui.validation_dialog import ValidationDialog
 from gui.anomaly_review_dialog import AnomalyReviewDialog
+from gui.active_learning_dialog import (ActiveLearningDialog, CandidateDialog)
 
 from data.data_loader import load_csv
 from data.data_validator import validate_data
 from data.anomaly_detector import detect_anomalies
-
-from data.data_correction import (
-    correct_cell,
-    remove_duplicate,
-    remove_record,
-    get_row_position,
-    format_record
-)
-
+from data.data_correction import (correct_cell,remove_duplicate, remove_record, get_row_position, format_record )
 from data.data_saver import save_csv
-
-from data.error_history import (
-    PENDING,
-    MODIFIED,
-    ACCEPTED,
-    is_anomaly,
-    effective_value,
-    current_snapshot,
-    merge_history
-)
+from data.error_history import (PENDING, MODIFIED, ACCEPTED, is_anomaly, effective_value, current_snapshot, merge_history)
 
 from ml.data_preprocessor import prepare_data
 from ml.data_splitter import split_data
 from ml.model_manager import ModelManager
 from ml.model_evaluator import evaluate_model
+from ml.active_learning_session import (ActiveLearningSession, build_candidates)
+from ml.label_review import LabelReviewHistory
+from ml.active_learning_cycle import (run_training_cycle, pending_count as pending_candidate_count)
 
 
 class MainWindow(QMainWindow):
@@ -76,6 +62,18 @@ class MainWindow(QMainWindow):
         # Przechowywanie statystyk
         self.previous_statistics = None
         self.latest_statistics = None
+        self.statistics_dirty = False
+
+        # Ustawienia i stan sesji aktywnego uczenia
+        self.al_settings = (False, "Self-confidence", 10)
+
+        self.al_session = None
+        self.al_batch = None
+        self.al_snapshot = None
+
+        # Historia i numeracja iteracji aktywnego uczenia
+        self.al_history = LabelReviewHistory()
+        self.al_iteration = 0
 
         # Inicjalizacja interfejsu
         self.init_ui()
@@ -92,23 +90,17 @@ class MainWindow(QMainWindow):
         self.data_preview = DataPreview()
         self.error_panel = ErrorPanel()
 
-        # Podłączenie okna korekty
         self.error_panel.error_selected.connect(
             self.open_correction_dialog
         )
 
-        # Dodanie paneli do głównego okna
         main_splitter.addWidget(self.explorer)
         main_splitter.addWidget(self.data_preview)
         main_splitter.addWidget(self.error_panel)
 
-        # Początkowe proporcje paneli
         main_splitter.setSizes([300, 600, 300])
-
-        # Zabezpieczenie przed zwinięciem paneli
         main_splitter.setChildrenCollapsible(False)
 
-        # Ustawienie centralnego widgetu
         self.setCentralWidget(main_splitter)
 
         # Podłączenie przycisków
@@ -136,6 +128,14 @@ class MainWindow(QMainWindow):
             self.close
         )
 
+        self.toolbar.active_learning_button.clicked.connect(
+            self.open_al_settings
+        )
+
+        self.toolbar.candidates_button.clicked.connect(
+            self.open_al_candidates
+        )
+
         # Aktualizacja stanu analizy po zmianie modelu
         self.toolbar.model_select.currentIndexChanged.connect(
             self.invalidate_analysis
@@ -149,6 +149,15 @@ class MainWindow(QMainWindow):
     # Czyszczenie historii przy wczytaniu zbioru
     def clear_analysis_results(self):
 
+        self.al_session = None
+        self.al_history = LabelReviewHistory()
+        self.al_iteration = 0
+        self.statistics_dirty = False
+
+        self.clear_al_candidates()
+
+        self.statusBar().clearMessage()
+
         self.error_panel.errors.clear()
         self.error_panel.setToolTip("")
 
@@ -156,6 +165,10 @@ class MainWindow(QMainWindow):
 
     # Oznaczanie konfiguracji analizy jako nieaktualnej
     def invalidate_analysis(self, *_):
+
+        self.clear_al_candidates()
+
+        self.mark_statistics_dirty()
 
         self.analysis_dirty = True
 
@@ -168,6 +181,7 @@ class MainWindow(QMainWindow):
     def open_correction_dialog(self, error):
 
         if self.current_data is None:
+
             return
 
         row = error["row"]
@@ -196,6 +210,22 @@ class MainWindow(QMainWindow):
 
         current_value = error["current_value"]
 
+        # Ochrona stałego zbioru testowego
+        if (
+            can_edit
+            and self.al_session is not None
+            and row - 1 in self.al_session.test_indices
+        ):
+
+            QMessageBox.warning(
+                self,
+                "Zbiór testowy",
+                "Ten rekord należy do stałego testu "
+                "i nie może być zmieniany."
+            )
+
+            return
+
         # Sprawdzenie aktualności zgłoszenia
         if can_edit:
 
@@ -212,13 +242,11 @@ class MainWindow(QMainWindow):
 
             try:
 
-                # Pobieranie aktualnej wartości
                 current_value = current_snapshot(
                     self.current_data,
                     error
                 )
 
-                # Porównanie z ostatnią zapisaną wartością
                 if current_value != effective_value(error):
 
                     raise ValueError(
@@ -247,7 +275,6 @@ class MainWindow(QMainWindow):
 
             except ValueError as exception:
 
-                # Zachowanie historii wykonanych modyfikacji
                 if status == PENDING:
 
                     self.error_panel.update_error(
@@ -268,6 +295,7 @@ class MainWindow(QMainWindow):
         if anomaly and can_edit:
 
             self.open_anomaly_review_dialog(error)
+
             return
 
         # Tworzenie standardowego okna korekty
@@ -309,6 +337,7 @@ class MainWindow(QMainWindow):
         try:
 
             if not dialog.exec() or not can_edit:
+
                 return
 
             # Akceptacja zgłoszenia
@@ -343,7 +372,6 @@ class MainWindow(QMainWindow):
 
         row = error["row"]
 
-        # Potwierdzenie usunięcia rekordu
         reply = QMessageBox.question(
             self,
             "Usuwanie rekordu",
@@ -355,9 +383,9 @@ class MainWindow(QMainWindow):
         )
 
         if reply != QMessageBox.StandardButton.Yes:
+
             return
 
-        # Usuwanie rekordu ze zbioru roboczego
         try:
 
             self.current_data = remove_duplicate(
@@ -374,6 +402,10 @@ class MainWindow(QMainWindow):
             )
 
             return
+
+        # Unieważnianie wyników po zmianie danych
+        self.clear_al_candidates()
+        self.mark_statistics_dirty()
 
         # Odświeżenie tabeli danych
         self.data_preview.refresh_data(
@@ -404,7 +436,6 @@ class MainWindow(QMainWindow):
 
         row = error["row"]
 
-        # Sprawdzenie aktualności konfiguracji analizy
         if self.analysis_dirty:
 
             QMessageBox.warning(
@@ -428,10 +459,8 @@ class MainWindow(QMainWindow):
                 row
             )
 
-            # Pobieranie wartości po ostatniej modyfikacji
             expected_record = effective_value(error)
 
-            # Sprawdzenie aktualności zgłoszenia
             if current_record != expected_record:
 
                 raise ValueError(
@@ -473,7 +502,6 @@ class MainWindow(QMainWindow):
             row_index
         ].copy()
 
-        # Pobieranie kolumny docelowej
         target_column = (
             self.data_preview.get_target_column()
         )
@@ -486,7 +514,6 @@ class MainWindow(QMainWindow):
             and rule["type"] in ("integer", "number")
         ]
 
-        # Tworzenie okna weryfikacji anomalii
         dialog = AnomalyReviewDialog(
             error_text=error["error_text"],
             row=row,
@@ -495,13 +522,13 @@ class MainWindow(QMainWindow):
             parent=self
         )
 
-        # Ujednolicenie nazw przycisków
         dialog.valid_button.setText("Zaakceptuj")
         dialog.apply_button.setText("Zastosuj zmianę")
 
         try:
 
             if not dialog.exec():
+
                 return
 
             # Akceptacja nietypowego rekordu
@@ -537,7 +564,6 @@ class MainWindow(QMainWindow):
         row = error["row"]
         column = error["column"]
 
-        # Sprawdzenie i zapis nowej wartości
         try:
 
             row_index, column_index = correct_cell(
@@ -558,16 +584,18 @@ class MainWindow(QMainWindow):
 
             return
 
-        # Pobranie modelu tabeli
+        # Unieważnianie wyników po zmianie danych
+        self.clear_al_candidates()
+        self.mark_statistics_dirty()
+
+        # Odświeżenie zmodyfikowanej komórki
         table_model = self.data_preview.table_model
 
-        # Pobranie indeksu zmodyfikowanej komórki
         index = table_model.index(
             row_index,
             column_index
         )
 
-        # Odświeżenie zmodyfikowanej komórki
         table_model.dataChanged.emit(
             index,
             index,
@@ -591,7 +619,6 @@ class MainWindow(QMainWindow):
 
         row = error["row"]
 
-        # Sprawdzenie i zapis nowej wartości
         try:
 
             row_index, column_index = correct_cell(
@@ -611,6 +638,10 @@ class MainWindow(QMainWindow):
             )
 
             return
+
+        # Unieważnianie wyników po zmianie danych
+        self.clear_al_candidates()
+        self.mark_statistics_dirty()
 
         # Odświeżenie zmodyfikowanej komórki
         table_model = self.data_preview.table_model
@@ -632,14 +663,12 @@ class MainWindow(QMainWindow):
             row
         )
 
-        # Aktualizacja zgłoszenia
         self.error_panel.update_error(
             selected_error=error,
             status=MODIFIED,
             new_value=modified_record
         )
 
-        # Informacja o zastosowaniu zmiany
         QMessageBox.information(
             self,
             "Modyfikacja zakończona",
@@ -653,7 +682,6 @@ class MainWindow(QMainWindow):
 
         row = error["row"]
 
-        # Potwierdzenie decyzji użytkownika
         reply = QMessageBox.question(
             self,
             "Usuwanie rekordu",
@@ -666,9 +694,9 @@ class MainWindow(QMainWindow):
         )
 
         if reply != QMessageBox.StandardButton.Yes:
+
             return
 
-        # Usuwanie rekordu
         try:
 
             self.current_data = remove_record(
@@ -686,12 +714,15 @@ class MainWindow(QMainWindow):
 
             return
 
+        # Unieważnianie wyników po zmianie danych
+        self.clear_al_candidates()
+        self.mark_statistics_dirty()
+
         # Odświeżenie tabeli
         self.data_preview.refresh_data(
             self.current_data
         )
 
-        # Aktualizacja statusu anomalii
         self.error_panel.update_error(
             selected_error=error,
             status="Usunięto",
@@ -711,6 +742,18 @@ class MainWindow(QMainWindow):
                     status="Nieaktualne (rekord usunięto)"
                 )
 
+    # Oznaczanie statystyk jako nieaktualnych
+    def mark_statistics_dirty(self):
+
+        if self.latest_statistics is not None:
+
+            self.statistics_dirty = True
+
+            self.statusBar().showMessage(
+                "Statystyki dotyczą ostatniego treningu. "
+                "Rozpocznij ponowną analizę."
+            )
+
     # Otwieranie okna statystyk
     def open_statistics_dialog(self):
 
@@ -721,6 +764,12 @@ class MainWindow(QMainWindow):
         )
 
         try:
+
+            if self.statistics_dirty:
+
+                dialog.setWindowTitle(
+                    "Statystyki modelu — wyniki przed zmianami"
+                )
 
             dialog.exec()
 
@@ -734,12 +783,17 @@ class MainWindow(QMainWindow):
         self.previous_statistics = self.latest_statistics
         self.latest_statistics = statistics.copy()
 
+        self.statistics_dirty = False
+
+        self.statusBar().showMessage(
+            "Zakończono trening i ocenę modelu."
+        )
+
     # Wczytywanie zbioru danych
     def load_selected_file(self):
 
         path = self.explorer.get_selected_path()
 
-        # Sprawdzenie wybranego pliku
         if not path or not Path(path).is_file():
 
             QMessageBox.warning(
@@ -755,7 +809,6 @@ class MainWindow(QMainWindow):
             self.data_preview.get_load_options()
         )
 
-        # Wczytywanie danych
         try:
 
             dataframe = load_csv(
@@ -782,7 +835,6 @@ class MainWindow(QMainWindow):
             deep=True
         )
 
-        # Zapamiętywanie formatu wczytanego zbioru
         self.loaded_separator = separator
         self.loaded_has_header = has_header
 
@@ -799,13 +851,11 @@ class MainWindow(QMainWindow):
         self.previous_statistics = None
         self.latest_statistics = None
 
-        # Aktywowanie możliwości zapisu
         self.toolbar.save_button.setEnabled(True)
 
     # Zapisywanie zmodyfikowanego zbioru danych
     def save_current_dataset(self):
 
-        # Sprawdzenie dostępności danych
         if self.current_data is None:
 
             QMessageBox.warning(
@@ -816,7 +866,6 @@ class MainWindow(QMainWindow):
 
             return
 
-        # Sprawdzenie zawartości zbioru
         if self.current_data.empty:
 
             QMessageBox.warning(
@@ -864,10 +913,10 @@ class MainWindow(QMainWindow):
 
         dialog.selectFile(default_name)
 
-        # Pobieranie wybranej lokalizacji
         try:
 
             if not dialog.exec():
+
                 return
 
             path = Path(
@@ -910,7 +959,6 @@ class MainWindow(QMainWindow):
 
             return
 
-        # Potwierdzenie zapisania danych
         QMessageBox.information(
             self,
             "Zapis zakończony",
@@ -944,7 +992,6 @@ class MainWindow(QMainWindow):
 
             if dialog.exec():
 
-                # Sprawdzenie zmian konfiguracji
                 if self.validation_rules != dialog.rules:
 
                     self.validation_rules = dialog.rules
@@ -954,6 +1001,165 @@ class MainWindow(QMainWindow):
 
             dialog.deleteLater()
 
+    # Czyszczenie nieaktualnych wyników aktywnego uczenia
+    def clear_al_candidates(self):
+
+        self.al_batch = None
+        self.al_snapshot = None
+
+        self.toolbar.candidates_button.setEnabled(False)
+
+    # Otwieranie ustawień aktywnego uczenia
+    def open_al_settings(self):
+
+        dialog = ActiveLearningDialog(
+            self.al_settings,
+            self.al_history,
+            self.current_data,
+            self.data_preview.get_target_column(),
+            parent=self
+        )
+
+        try:
+
+            if dialog.exec():
+
+                settings = dialog.get_settings()
+
+                if settings != self.al_settings:
+
+                    self.al_settings = settings
+                    self.invalidate_analysis()
+
+        finally:
+
+            dialog.deleteLater()
+
+    # Wyświetlanie wybranych kandydatów
+    def open_al_candidates(self):
+
+        if (
+            self.al_batch is None
+            or self.al_session is None
+        ):
+
+            return
+
+        # Sprawdzenie aktualności wyników
+        if (
+            self.current_data is None
+            or not self.current_data.equals(
+                self.al_snapshot
+            )
+        ):
+
+            self.clear_al_candidates()
+
+            QMessageBox.warning(
+                self,
+                "Nieaktualne wyniki",
+                "Przeprowadź ponowną analizę."
+            )
+
+            return
+
+        # Otwieranie kandydatów bieżącej iteracji
+        dialog = CandidateDialog(
+            self.al_batch,
+            self.current_data,
+            self.al_session.classes,
+            self.al_history,
+            self.review_al_candidate,
+            parent=self
+        )
+
+        dialog.setWindowTitle(
+            "Kandydaci do weryfikacji — "
+            f"iteracja {self.al_iteration}"
+        )
+
+        try:
+
+            dialog.exec()
+
+        finally:
+
+            dialog.deleteLater()
+
+    # Weryfikacja etykiety bez zmiany rankingu bieżącej grupy
+    def review_al_candidate(self, index, new_label):
+
+        if (
+            self.al_session is None
+            or self.al_batch is None
+        ):
+
+            raise ValueError(
+                "Brak aktualnej grupy kandydatów."
+            )
+
+        # Zapis decyzji i ewentualna korekta etykiety
+        entry = self.al_history.review(
+            self.current_data,
+            self.al_session,
+            self.al_batch,
+            index,
+            new_label,
+            self.validation_rules,
+            self.al_snapshot
+        )
+
+        # Aktualizacja danych po korekcie
+        if entry.decision == "Zmodyfikowano":
+
+            self.mark_statistics_dirty()
+
+            target = entry.target_column
+
+            # Uwzględnianie kontrolowanej zmiany w bieżącej grupie
+            self.al_snapshot.at[index, target] = (
+                self.current_data.at[index, target]
+            )
+
+            # Odświeżenie zmodyfikowanej komórki
+            model = self.data_preview.table_model
+
+            position = get_row_position(
+                self.current_data,
+                int(index) + 1
+            )
+
+            column = self.current_data.columns.get_loc(
+                target
+            )
+
+            cell = model.index(
+                position,
+                column
+            )
+
+            model.dataChanged.emit(
+                cell,
+                cell,
+                []
+            )
+
+            # Unieważnianie powiązanych zgłoszeń regułowych
+            for error in self.error_panel.get_errors():
+
+                if (
+                    error["row"] == int(index) + 1
+                    and error["status"] == PENDING
+                    and error["column"] in (None, target)
+                ):
+
+                    self.error_panel.update_error(
+                        selected_error=error,
+                        status="Nieaktualne (zmieniono dane)"
+                    )
+
+        return entry
+
     # Trenowanie i ocena klasyfikatora
     def train_classifier(
         self,
@@ -962,78 +1168,175 @@ class MainWindow(QMainWindow):
         detected_errors
     ):
 
-        # Przygotowanie cech i etykiet
-        prepared = prepare_data(
-            dataframe=self.current_data,
-            target_column=target_column,
-            rules=self.validation_rules
+        enabled, strategy, budget = self.al_settings
+
+        # Tworzenie sesji aktywnego uczenia
+        if enabled and self.al_session is None:
+
+            self.al_session = ActiveLearningSession(
+                self.current_data,
+                target_column,
+                self.validation_rules
+            )
+
+        # Wykorzystanie stałego podziału danych
+        if self.al_session is not None:
+
+            prepared, split = (
+                self.al_session.prepare_split(
+                    self.current_data,
+                    target_column,
+                    self.validation_rules
+                )
+            )
+
+        else:
+
+            prepared = prepare_data(
+                self.current_data,
+                target_column,
+                self.validation_rules
+            )
+
+            split = split_data(prepared)
+
+        # Pobieranie zweryfikowanych rekordów
+        reviewed = self.al_history.reviewed_indices(
+            self.current_data,
+            target_column
         )
 
-        # Stratyfikowany podział danych
-        split = split_data(
+        # Wykonanie cyklu treningowego
+        cycle = run_training_cycle(
             prepared,
-            test_size=0.30,
-            random_state=42
+            split,
+            selected_model,
+            target_column,
+            strategy=strategy if enabled else None,
+            budget_percent=budget,
+            excluded_indices=reviewed
         )
 
-        # Inicjalizacja wybranego klasyfikatora
-        manager = ModelManager(
-            prepared_data=prepared,
-            model_name=selected_model,
-            random_state=42
-        )
+        results = cycle.metrics
 
-        # Trenowanie na zbiorze uczącym
-        manager.train(
-            split.X_train,
-            split.y_train
-        )
-
-        # Ocena modelu na zbiorze testowym
-        results = evaluate_model(
-            manager,
-            split.X_test,
-            split.y_test
-        )
-
-        # Przygotowanie statystyk modelu
-        statistics = {
+        # Aktualizacja statystyk po udanej klasyfikacji
+        self.update_statistics({
             "model": selected_model,
             "dataset": self.current_path.name,
             "detected_errors": detected_errors,
             **results
-        }
+        })
+
+        omitted = (
+            len(self.current_data)
+            - len(split.X_train)
+            - len(split.X_test)
+        )
 
         # Przygotowanie podsumowania klasyfikacji
         message = (
             "Trenowanie i ocena zakończone.\n"
             f"Rekordy uczące: {len(split.X_train)}\n"
             f"Rekordy testowe: {len(split.X_test)}\n"
-            f"Pominięte rekordy bez etykiet: "
-            f"{len(prepared.excluded_rows)}\n"
+            f"Pominięte rekordy: {omitted}\n"
             f"Accuracy: {results['accuracy']:.4f}\n"
             f"F1 macro: {results['f1']:.4f}\n"
             "Pełne wyniki dostępne w oknie Statystyki."
         )
 
-        # Informacja o nakładaniu się identycznych cech
+        if self.al_session is not None:
+
+            message += (
+                "\nPodział danych utrwalony "
+                "do ponownego wczytania zbioru."
+            )
+
         if split.overlapping_test_rows:
 
             message += (
-                "\n\nUwaga: identyczne cechy w treningu i teście: "
-                f"{split.overlapping_test_rows} rekordów testowych. "
-                "Wynik może być zawyżony."
+                "\n\nUwaga: identyczne cechy "
+                "w treningu i teście: "
+                f"{split.overlapping_test_rows} "
+                "rekordów testowych."
             )
 
-        # Zapisanie wyników po zakończonej ocenie
-        self.update_statistics(statistics)
+        # Zakończenie standardowej klasyfikacji
+        if not enabled:
+
+            return message
+
+        # Obsługa błędu generowania kandydatów
+        if cycle.selection_error is not None:
+
+            self.clear_al_candidates()
+
+            return message + (
+                "\n\nActive Learning pominięto:\n"
+                f"{cycle.selection_error}"
+            )
+
+        # Obliczanie liczby aktualnie zweryfikowanych rekordów
+        verified = len(
+            set(split.X_train.index) & reviewed
+        )
+
+        # Zakończenie wyboru po wyczerpaniu puli kandydatów
+        if cycle.batch is None:
+
+            self.clear_al_candidates()
+
+            self.statusBar().showMessage(
+                "Active Learning: brak dostępnych kandydatów."
+            )
+
+            return message + (
+                "\n\nActive Learning: "
+                "brak dostępnych kandydatów.\n"
+                f"Zweryfikowane rekordy uczące: "
+                f"{verified}/{len(split.X_train)}\n"
+                "Wykonano trening na aktualnych danych "
+                "bez kolejnego OOF."
+            )
+
+        # Rozpoczęcie kolejnej iteracji wyboru
+        self.al_batch = cycle.batch
+
+        self.al_snapshot = (
+            self.current_data.copy(deep=True)
+        )
+
+        self.al_iteration += 1
+
+        self.toolbar.candidates_button.setEnabled(True)
+
+        selection = self.al_batch.selection
+
+        self.statusBar().showMessage(
+            f"Active Learning — iteracja {self.al_iteration}"
+        )
+
+        # Przygotowanie podsumowania bieżącej iteracji
+        message += (
+            f"\n\nActive Learning — iteracja "
+            f"{self.al_iteration}\n"
+            f"Strategia: {strategy} | Budżet: {budget}%\n"
+            f"Zweryfikowane rekordy uczące: "
+            f"{verified}/{len(split.X_train)}\n"
+            f"Dostępni kandydaci: "
+            f"{selection.eligible_records}\n"
+            f"Wybrani kandydaci: "
+            f"{selection.selected_count}/"
+            f"{selection.requested_count}\n"
+            f"Podzbiory OOF: "
+            f"{self.al_batch.n_splits}\n"
+            "Wyniki dostępne pod przyciskiem Kandydaci."
+        )
 
         return message
 
     # Rozpoczynanie analizy danych
     def start_analysis(self):
 
-        # Sprawdzenie dostępności zbioru danych
         if self.current_data is None:
 
             QMessageBox.warning(
@@ -1044,12 +1347,46 @@ class MainWindow(QMainWindow):
 
             return
 
-        # Pobieranie wybranego modelu
+        # Potwierdzenie porzucenia niedokończonej grupy
+        if (
+            self.al_batch is not None
+            and self.current_data.equals(
+                self.al_snapshot
+            )
+        ):
+
+            pending = pending_candidate_count(
+                self.al_batch,
+                self.al_history,
+                self.current_data
+            )
+
+            if pending:
+
+                reply = QMessageBox.question(
+                    self,
+                    "Niedokończona iteracja",
+                    f"Pozostało {pending} kandydatów "
+                    "bez decyzji.\n"
+                    "Czy rozpocząć nową analizę?\n\n"
+                    "Dotychczasowe decyzje "
+                    "zostaną zachowane.",
+                    QMessageBox.StandardButton.Yes
+                    | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No
+                )
+
+                if reply != QMessageBox.StandardButton.Yes:
+
+                    return
+
+        # Usuwanie poprzedniego wyboru przed nową analizą
+        self.clear_al_candidates()
+
         selected_model = (
             self.toolbar.get_selected_model()
         )
 
-        # Pobieranie kolumny docelowej
         target_column = (
             self.data_preview.get_target_column()
         )
@@ -1063,7 +1400,6 @@ class MainWindow(QMainWindow):
         validation_count = len(errors)
         anomaly_count = 0
 
-        # Informacja o uruchomieniu detektora anomalii
         anomaly_ran = False
 
         # Uruchamianie Isolation Forest
@@ -1108,7 +1444,11 @@ class MainWindow(QMainWindow):
                     validation_count
                 )
 
-            except (ValueError, TypeError, OverflowError) as error:
+            except (
+                ValueError,
+                TypeError,
+                OverflowError
+            ) as error:
 
                 analysis_message = (
                     f"Trenowanie pominięto lub nie powiodło się:\n"
@@ -1116,7 +1456,6 @@ class MainWindow(QMainWindow):
                     "Statystyki pozostają bez zmian."
                 )
 
-        # Obsługa nieobsługiwanego modelu
         else:
 
             analysis_message = (
@@ -1124,21 +1463,31 @@ class MainWindow(QMainWindow):
                 "Wykonano walidację regułową."
             )
 
+        # Informacja o dostępności aktywnego uczenia
+        if (
+            selected_model == "Isolation Forest"
+            and self.al_settings[0]
+        ):
+
+            analysis_message += (
+                "\n\nActive Learning nie jest dostępny "
+                "dla Isolation Forest."
+            )
+
         # Sortowanie błędów według numeru rekordu
         errors.sort(
             key=lambda error: error["row"]
         )
 
-        # Przygotowanie listy aktualnie wykrytych zgłoszeń
         detected_errors = []
 
+        # Przygotowanie bieżących zgłoszeń
         for error in errors:
 
             row = error["row"]
             column = error["column"]
             current_value = error["current_value"]
 
-            # Pobieranie wartości całego rekordu
             if column is None and row is not None:
 
                 record = self.current_data.iloc[
@@ -1157,17 +1506,12 @@ class MainWindow(QMainWindow):
                     self.current_data.index[row - 1]
                 ) + 1
 
-            # Przygotowanie zgłoszenia
-            detected_error = {
+            detected_errors.append({
                 "error_text": error["error_text"],
                 "row": row,
                 "column": column,
                 "current_value": current_value
-            }
-
-            detected_errors.append(
-                detected_error
-            )
+            })
 
         # Pobieranie historii poprzednich analiz
         previous_errors = (
@@ -1184,7 +1528,6 @@ class MainWindow(QMainWindow):
             anomaly_ran=anomaly_ran
         )
 
-        # Wyświetlanie kompletnej historii zgłoszeń
         self.error_panel.set_errors(history)
 
         # Aktualizacja stanu analizy
@@ -1192,7 +1535,6 @@ class MainWindow(QMainWindow):
 
         self.error_panel.setToolTip("")
 
-        # Obliczanie liczby oczekujących zgłoszeń
         pending_count = sum(
             error["status"] == PENDING
             for error in history

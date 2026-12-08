@@ -2,7 +2,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableVi
     QComboBox, QCheckBox, QAbstractItemView )  # type: ignore
 
 from PyQt6.QtCore import (Qt, QAbstractTableModel, QModelIndex )  # type: ignore
-
+from gui.custom_widgets import IndicatorCheckBox
 
 class DataFrameModel(QAbstractTableModel):
 
@@ -119,7 +119,7 @@ class DataPreview(QWidget):
 
         options_layout.addWidget(self.separator_select)
 
-        self.header_checkbox = QCheckBox(
+        self.header_checkbox = IndicatorCheckBox(
             "Pierwszy wiersz to nagłówek"
         )
 

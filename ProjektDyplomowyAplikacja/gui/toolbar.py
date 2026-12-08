@@ -1,11 +1,5 @@
-from PyQt6.QtWidgets import (
-    QToolBar,
-    QPushButton,
-    QLabel,
-    QComboBox,
-    QWidget,
-    QSizePolicy
-)  # type: ignore
+from PyQt6.QtWidgets import (QToolBar, QPushButton, QLabel, QComboBox,
+    QWidget, QSizePolicy)  # type: ignore
 
 
 class Toolbar(QToolBar):
@@ -13,32 +7,21 @@ class Toolbar(QToolBar):
     def __init__(self, parent=None):
         super().__init__("Opcje", parent)
 
-        # Przycisk nowego zbioru
-       # self.addWidget(
-       #     QPushButton("Nowy")
-       # )
-
         # Przycisk wczytywania zbioru
         self.load_button = QPushButton("Wczytaj")
 
-        self.addWidget(
-            self.load_button
-        )
+        self.addWidget(self.load_button)
 
         # Przycisk zapisywania zmodyfikowanego zbioru
         self.save_button = QPushButton("Zapisz")
 
         self.save_button.setEnabled(False)
 
-        self.addWidget(
-            self.save_button
-        )
+        self.addWidget(self.save_button)
 
         self.addSeparator()
 
-        self.addWidget(
-            QLabel("Model:")
-        )
+        self.addWidget(QLabel("Model:"))
 
         # Wybór modelu analizy
         self.model_select = QComboBox()
@@ -49,9 +32,7 @@ class Toolbar(QToolBar):
             "Isolation Forest"
         ])
 
-        self.addWidget(
-            self.model_select
-        )
+        self.addWidget(self.model_select)
 
         self.addSeparator()
 
@@ -60,8 +41,15 @@ class Toolbar(QToolBar):
             "Reguły walidacji"
         )
 
+        self.addWidget(self.validation_button)
+
+        # Ustawienia aktywnego uczenia
+        self.active_learning_button = QPushButton(
+            "Active Learning"
+        )
+
         self.addWidget(
-            self.validation_button
+            self.active_learning_button
         )
 
         # Rozpoczęcie analizy
@@ -69,9 +57,7 @@ class Toolbar(QToolBar):
             "Rozpocznij"
         )
 
-        self.addWidget(
-            self.start_button
-        )
+        self.addWidget(self.start_button)
 
         self.addSeparator()
 
@@ -84,24 +70,24 @@ class Toolbar(QToolBar):
         )
 
         self.addWidget(spacer)
+        # Wyświetlanie kandydatów do weryfikacji
+        self.candidates_button = QPushButton(
+            "Kandydaci"
+        )
+        self.candidates_button.setEnabled(False)
+        self.addWidget(self.candidates_button)
 
         # Przycisk statystyk
         self.statistics_button = QPushButton(
             "Statystyki"
         )
 
-        self.addWidget(
-            self.statistics_button
-        )
+        self.addWidget(self.statistics_button)
 
         # Przycisk wyjścia
-        self.exit_button = QPushButton(
-            "Wyjdź"
-        )
+        self.exit_button = QPushButton("Wyjdź")
 
-        self.addWidget(
-            self.exit_button
-        )
+        self.addWidget(self.exit_button)
 
     # Pobieranie wybranego modelu
     def get_selected_model(self):

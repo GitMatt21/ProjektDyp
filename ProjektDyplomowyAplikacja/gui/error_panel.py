@@ -1,17 +1,10 @@
-from PyQt6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QPushButton,
-    QFileDialog,
-    QMessageBox,
-    QCheckBox
-)  # type: ignore
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QPushButton, QFileDialog, QMessageBox, QCheckBox)  # type: ignore
 
 from PyQt6.QtCore import Qt, pyqtSignal  # type: ignore
 from datetime import datetime
+
+from gui.custom_widgets import IndicatorCheckBox
 
 from utils.report_logger import export_errors_report
 
@@ -37,7 +30,7 @@ class ErrorPanel(QWidget):
         )
 
         # Wyświetlanie zaakceptowanych zgłoszeń
-        self.show_accepted_checkbox = QCheckBox(
+        self.show_accepted_checkbox = IndicatorCheckBox(
             "Pokaż zaakceptowane zgłoszenia"
         )
 

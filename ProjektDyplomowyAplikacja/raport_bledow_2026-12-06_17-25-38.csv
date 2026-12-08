@@ -1,6 +1,0 @@
-﻿ID;Informacje o błędzie;Rekord;Kolumna;Obecna wartość;Nowa wartość;Status
-1;Brak wartości;4;age;?;23;Poprawiono
-2;Niepoprawny typ danych (liczba całkowita);5;hours-per-week;abc;40;Poprawiono
-3;Brak wartości;6;hours-per-week;;48;Poprawiono
-4;Zduplikowany rekord;7;;age: '39' | education: 'Bachelors' | hours-per-week: '40' | income: '0';;Oczekuje na weryfikację
-5;Zduplikowany rekord;8;;age: '39' | education: 'Bachelors' | hours-per-week: '40' | income: '0';;Oczekuje na weryfikację
