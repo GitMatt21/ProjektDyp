@@ -1,8 +1,9 @@
 from PyQt6.QtWidgets import (QMainWindow, QSplitter, QMessageBox, QFileDialog)  # type: ignore
-from PyQt6.QtCore import Qt  # type: ignore
+from PyQt6.QtCore import Qt, QThread, pyqtSlot  # type: ignore
 from PyQt6.QtGui import QIcon  # type: ignore
 
 from pathlib import Path
+from copy import deepcopy
 import csv
 
 from gui.toolbar import Toolbar
@@ -14,6 +15,7 @@ from gui.statistics_dialog import StatisticsDialog
 from gui.validation_dialog import ValidationDialog
 from gui.anomaly_review_dialog import AnomalyReviewDialog
 from gui.active_learning_dialog import (ActiveLearningDialog, CandidateDialog)
+from gui.analysis_worker import AnalysisWorker
 
 from data.data_loader import load_csv
 from data.data_validator import validate_data
@@ -74,6 +76,13 @@ class MainWindow(QMainWindow):
         # Historia i numeracja iteracji aktywnego uczenia
         self.al_history = LabelReviewHistory()
         self.al_iteration = 0
+
+        # Stan wątku roboczego i oczekujących wyników
+        self.analysis_thread = None
+        self.analysis_worker = None
+        self.analysis_result = None
+        self.analysis_error = None
+        self.analysis_model = None
 
         # Inicjalizacja interfejsu
         self.init_ui()
@@ -167,7 +176,6 @@ class MainWindow(QMainWindow):
     def invalidate_analysis(self, *_):
 
         self.clear_al_candidates()
-
         self.mark_statistics_dirty()
 
         self.analysis_dirty = True
@@ -1160,182 +1168,13 @@ class MainWindow(QMainWindow):
 
         return entry
 
-    # Trenowanie i ocena klasyfikatora
-    def train_classifier(
-        self,
-        selected_model,
-        target_column,
-        detected_errors
-    ):
-
-        enabled, strategy, budget = self.al_settings
-
-        # Tworzenie sesji aktywnego uczenia
-        if enabled and self.al_session is None:
-
-            self.al_session = ActiveLearningSession(
-                self.current_data,
-                target_column,
-                self.validation_rules
-            )
-
-        # Wykorzystanie stałego podziału danych
-        if self.al_session is not None:
-
-            prepared, split = (
-                self.al_session.prepare_split(
-                    self.current_data,
-                    target_column,
-                    self.validation_rules
-                )
-            )
-
-        else:
-
-            prepared = prepare_data(
-                self.current_data,
-                target_column,
-                self.validation_rules
-            )
-
-            split = split_data(prepared)
-
-        # Pobieranie zweryfikowanych rekordów
-        reviewed = self.al_history.reviewed_indices(
-            self.current_data,
-            target_column
-        )
-
-        # Wykonanie cyklu treningowego
-        cycle = run_training_cycle(
-            prepared,
-            split,
-            selected_model,
-            target_column,
-            strategy=strategy if enabled else None,
-            budget_percent=budget,
-            excluded_indices=reviewed
-        )
-
-        results = cycle.metrics
-
-        # Aktualizacja statystyk po udanej klasyfikacji
-        self.update_statistics({
-            "model": selected_model,
-            "dataset": self.current_path.name,
-            "detected_errors": detected_errors,
-            **results
-        })
-
-        omitted = (
-            len(self.current_data)
-            - len(split.X_train)
-            - len(split.X_test)
-        )
-
-        # Przygotowanie podsumowania klasyfikacji
-        message = (
-            "Trenowanie i ocena zakończone.\n"
-            f"Rekordy uczące: {len(split.X_train)}\n"
-            f"Rekordy testowe: {len(split.X_test)}\n"
-            f"Pominięte rekordy: {omitted}\n"
-            f"Accuracy: {results['accuracy']:.4f}\n"
-            f"F1 macro: {results['f1']:.4f}\n"
-            "Pełne wyniki dostępne w oknie Statystyki."
-        )
-
-        if self.al_session is not None:
-
-            message += (
-                "\nPodział danych utrwalony "
-                "do ponownego wczytania zbioru."
-            )
-
-        if split.overlapping_test_rows:
-
-            message += (
-                "\n\nUwaga: identyczne cechy "
-                "w treningu i teście: "
-                f"{split.overlapping_test_rows} "
-                "rekordów testowych."
-            )
-
-        # Zakończenie standardowej klasyfikacji
-        if not enabled:
-
-            return message
-
-        # Obsługa błędu generowania kandydatów
-        if cycle.selection_error is not None:
-
-            self.clear_al_candidates()
-
-            return message + (
-                "\n\nActive Learning pominięto:\n"
-                f"{cycle.selection_error}"
-            )
-
-        # Obliczanie liczby aktualnie zweryfikowanych rekordów
-        verified = len(
-            set(split.X_train.index) & reviewed
-        )
-
-        # Zakończenie wyboru po wyczerpaniu puli kandydatów
-        if cycle.batch is None:
-
-            self.clear_al_candidates()
-
-            self.statusBar().showMessage(
-                "Active Learning: brak dostępnych kandydatów."
-            )
-
-            return message + (
-                "\n\nActive Learning: "
-                "brak dostępnych kandydatów.\n"
-                f"Zweryfikowane rekordy uczące: "
-                f"{verified}/{len(split.X_train)}\n"
-                "Wykonano trening na aktualnych danych "
-                "bez kolejnego OOF."
-            )
-
-        # Rozpoczęcie kolejnej iteracji wyboru
-        self.al_batch = cycle.batch
-
-        self.al_snapshot = (
-            self.current_data.copy(deep=True)
-        )
-
-        self.al_iteration += 1
-
-        self.toolbar.candidates_button.setEnabled(True)
-
-        selection = self.al_batch.selection
-
-        self.statusBar().showMessage(
-            f"Active Learning — iteracja {self.al_iteration}"
-        )
-
-        # Przygotowanie podsumowania bieżącej iteracji
-        message += (
-            f"\n\nActive Learning — iteracja "
-            f"{self.al_iteration}\n"
-            f"Strategia: {strategy} | Budżet: {budget}%\n"
-            f"Zweryfikowane rekordy uczące: "
-            f"{verified}/{len(split.X_train)}\n"
-            f"Dostępni kandydaci: "
-            f"{selection.eligible_records}\n"
-            f"Wybrani kandydaci: "
-            f"{selection.selected_count}/"
-            f"{selection.requested_count}\n"
-            f"Podzbiory OOF: "
-            f"{self.al_batch.n_splits}\n"
-            "Wyniki dostępne pod przyciskiem Kandydaci."
-        )
-
-        return message
-
     # Rozpoczynanie analizy danych
     def start_analysis(self):
+
+        # Ochrona przed równoległym uruchomieniem analizy
+        if self.analysis_thread is not None:
+
+            return
 
         if self.current_data is None:
 
@@ -1380,9 +1219,7 @@ class MainWindow(QMainWindow):
 
                     return
 
-        # Usuwanie poprzedniego wyboru przed nową analizą
-        self.clear_al_candidates()
-
+        # Przygotowanie niezależnej kopii danych i konfiguracji
         selected_model = (
             self.toolbar.get_selected_model()
         )
@@ -1391,165 +1228,221 @@ class MainWindow(QMainWindow):
             self.data_preview.get_target_column()
         )
 
-        # Walidacja regułowa
-        errors = validate_data(
-            self.current_data,
-            self.validation_rules
-        )
+        try:
 
-        validation_count = len(errors)
-        anomaly_count = 0
-
-        anomaly_ran = False
-
-        # Uruchamianie Isolation Forest
-        if selected_model == "Isolation Forest":
-
-            try:
-
-                anomalies, analyzed_rows = detect_anomalies(
-                    self.current_data,
-                    self.validation_rules,
-                    target_column,
-                    errors
-                )
-
-                anomaly_count = len(anomalies)
-                errors.extend(anomalies)
-
-                anomaly_ran = True
-
-                analysis_message = (
-                    f"Rekordy analizowane przez "
-                    f"Isolation Forest: {analyzed_rows}"
-                )
-
-            except (ValueError, OverflowError) as error:
-
-                analysis_message = (
-                    f"Wykrywanie anomalii pominięto:\n{error}"
-                )
-
-        # Trenowanie modeli klasyfikacyjnych
-        elif selected_model in (
-            "Random Forest",
-            "Logistic Regression"
-        ):
-
-            try:
-
-                analysis_message = self.train_classifier(
-                    selected_model,
-                    target_column,
-                    validation_count
-                )
-
-            except (
-                ValueError,
-                TypeError,
-                OverflowError
-            ) as error:
-
-                analysis_message = (
-                    f"Trenowanie pominięto lub nie powiodło się:\n"
-                    f"{error}\n\n"
-                    "Statystyki pozostają bez zmian."
-                )
-
-        else:
-
-            analysis_message = (
-                "Nieobsługiwany model. "
-                "Wykonano walidację regułową."
+            worker = AnalysisWorker(
+                dataframe=self.current_data.copy(
+                    deep=True
+                ),
+                rules=deepcopy(
+                    self.validation_rules
+                ),
+                model_name=selected_model,
+                target_column=target_column,
+                dataset_name=self.current_path.name,
+                al_settings=self.al_settings,
+                al_session=deepcopy(
+                    self.al_session
+                ),
+                al_history=deepcopy(
+                    self.al_history
+                ),
+                previous_errors=deepcopy(
+                    self.error_panel.get_errors()
+                ),
+                al_iteration=self.al_iteration
             )
 
-        # Informacja o dostępności aktywnego uczenia
-        if (
-            selected_model == "Isolation Forest"
-            and self.al_settings[0]
-        ):
+        except Exception as error:
 
-            analysis_message += (
-                "\n\nActive Learning nie jest dostępny "
-                "dla Isolation Forest."
+            QMessageBox.critical(
+                self,
+                "Błąd przygotowania analizy",
+                str(error)
             )
 
-        # Sortowanie błędów według numeru rekordu
-        errors.sort(
-            key=lambda error: error["row"]
+            return
+
+        # Przygotowanie wątku i połączeń sygnałów
+        thread = QThread(self)
+
+        worker.moveToThread(thread)
+
+        thread.started.connect(
+            worker.run
         )
 
-        detected_errors = []
-
-        # Przygotowanie bieżących zgłoszeń
-        for error in errors:
-
-            row = error["row"]
-            column = error["column"]
-            current_value = error["current_value"]
-
-            if column is None and row is not None:
-
-                record = self.current_data.iloc[
-                    row - 1
-                ]
-
-                current_value = " | ".join(
-                    f"{name}: {value!r}"
-                    for name, value in record.items()
-                )
-
-            # Pobieranie pierwotnego numeru rekordu
-            if row is not None:
-
-                row = int(
-                    self.current_data.index[row - 1]
-                ) + 1
-
-            detected_errors.append({
-                "error_text": error["error_text"],
-                "row": row,
-                "column": column,
-                "current_value": current_value
-            })
-
-        # Pobieranie historii poprzednich analiz
-        previous_errors = (
-            self.error_panel.get_errors()
+        worker.progress.connect(
+            self.show_analysis_progress
         )
 
-        # Łączenie historii z bieżącymi wynikami
-        history, new_count, accepted_count = merge_history(
-            previous=previous_errors,
-            detected=detected_errors,
-            dataframe=self.current_data,
-            rules=self.validation_rules,
-            target_column=target_column,
-            anomaly_ran=anomaly_ran
+        worker.completed.connect(
+            self.receive_analysis_result
         )
 
-        self.error_panel.set_errors(history)
+        thread.finished.connect(
+            worker.deleteLater
+        )
 
-        # Aktualizacja stanu analizy
+        thread.finished.connect(
+            self.finish_analysis
+        )
+
+        thread.finished.connect(
+            thread.deleteLater
+        )
+
+        # Zachowanie referencji do wątku i obiektu roboczego
+        self.analysis_thread = thread
+        self.analysis_worker = worker
+
+        self.analysis_result = None
+        self.analysis_error = None
+        self.analysis_model = selected_model
+
+        # Zabezpieczenie danych i interfejsu przed równoległą zmianą
+        self.clear_al_candidates()
+
+        self.toolbar.setEnabled(False)
+        self.centralWidget().setEnabled(False)
+
+        self.statusBar().showMessage(
+            "Rozpoczynanie analizy..."
+        )
+
+        # Uruchomienie wątku roboczego
+        thread.start()
+
+    # Wyświetlanie komunikatów wyłącznie w głównym wątku
+    @pyqtSlot(str)
+    def show_analysis_progress(self, message):
+
+        if self.analysis_thread is not None:
+
+            self.statusBar().showMessage(
+                message
+            )
+
+    # Odebranie wyniku przed zakończeniem pętli wątku
+    @pyqtSlot(object, object)
+    def receive_analysis_result(self, result, error):
+
+        self.analysis_result = result
+        self.analysis_error = error
+
+        self.analysis_thread.quit()
+
+    # Przywrócenie interfejsu po zakończeniu wątku
+    @pyqtSlot()
+    def finish_analysis(self):
+
+        result = self.analysis_result
+        error = self.analysis_error
+        selected_model = self.analysis_model
+
+        # Czyszczenie stanu zakończonej analizy
+        self.analysis_thread = None
+        self.analysis_worker = None
+
+        self.analysis_result = None
+        self.analysis_error = None
+        self.analysis_model = None
+
+        # Przywrócenie dostępności interfejsu
+        self.toolbar.setEnabled(True)
+        self.centralWidget().setEnabled(True)
+
+        # Obsługa nieoczekiwanego błędu bez utraty historii i statystyk
+        if error is not None or result is None:
+
+            self.invalidate_analysis()
+
+            self.statusBar().showMessage(
+                "Analiza nie powiodła się."
+            )
+
+            QMessageBox.critical(
+                self,
+                "Błąd analizy",
+                error or "Nie otrzymano wyniku analizy."
+            )
+
+            return
+
+        # Aktualizacja historii i stanu sesji
+        self.error_panel.set_errors(
+            result.history
+        )
+
+        self.al_session = result.session
+        self.al_iteration = result.iteration
+
         self.analysis_dirty = False
 
         self.error_panel.setToolTip("")
 
-        pending_count = sum(
-            error["status"] == PENDING
-            for error in history
-        )
+        # Aktualizacja statystyk klasyfikatora
+        if result.statistics is not None:
 
-        # Podsumowanie analizy
+            self.update_statistics(
+                result.statistics
+            )
+
+        # Przywrócenie dostępu do nowych kandydatów
+        if result.batch is not None:
+
+            self.al_batch = result.batch
+
+            self.al_snapshot = (
+                self.current_data.copy(deep=True)
+            )
+
+            self.toolbar.candidates_button.setEnabled(
+                True
+            )
+
+        # Aktualizacja komunikatu na pasku stanu
+        if result.status_message is not None:
+
+            self.statusBar().showMessage(
+                result.status_message
+            )
+
+        elif self.statistics_dirty:
+
+            self.mark_statistics_dirty()
+
+        elif result.statistics is None:
+
+            self.statusBar().showMessage(
+                "Analiza zakończona."
+            )
+
+        # Podsumowanie analizy w głównym wątku
         QMessageBox.information(
             self,
             "Analiza zakończona",
             f"Wybrany model: {selected_model}\n\n"
-            f"Błędy regułowe: {validation_count}\n"
-            f"Podejrzenia anomalii: {anomaly_count}\n\n"
-            f"Nowe zgłoszenia: {new_count}\n"
-            f"Wcześniej zaakceptowane: {accepted_count}\n"
-            f"Oczekujące na weryfikację: {pending_count}\n"
-            f"Wszystkie zgłoszenia w historii: {len(history)}\n\n"
-            f"{analysis_message}"
+            f"Błędy regułowe: {result.validation_count}\n"
+            f"Podejrzenia anomalii: {result.anomaly_count}\n\n"
+            f"Nowe zgłoszenia: {result.new_count}\n"
+            f"Wcześniej zaakceptowane: {result.accepted_count}\n"
+            f"Oczekujące na weryfikację: {result.pending_count}\n"
+            f"Wszystkie zgłoszenia w historii: {len(result.history)}\n\n"
+            f"{result.message}"
         )
+
+    # Ochrona przed zamknięciem aplikacji podczas pracy wątku
+    def closeEvent(self, event):
+
+        if self.analysis_thread is not None:
+
+            event.ignore()
+
+            self.statusBar().showMessage(
+                "Nie można zamknąć aplikacji podczas analizy."
+            )
+
+            return
+
+        super().closeEvent(event)

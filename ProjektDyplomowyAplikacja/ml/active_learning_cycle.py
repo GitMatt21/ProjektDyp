@@ -45,7 +45,9 @@ def run_training_cycle(
     target_column,
     strategy=None,
     budget_percent=10,
-    excluded_indices=None
+    excluded_indices=None,
+    *,
+    progress=None
 ):
 
     # Ochrona zewnętrznego zbioru testowego
@@ -58,6 +60,10 @@ def run_training_cycle(
         )
 
     # Trenowanie klasyfikatora
+    if progress is not None:
+
+        progress(f"Trenowanie modelu: {model_name}...")
+
     manager = ModelManager(
         prepared,
         model_name=model_name,
@@ -70,6 +76,10 @@ def run_training_cycle(
     )
 
     # Ocena modelu
+    if progress is not None:
+
+        progress("Ocena modelu na zbiorze testowym...")
+
     result = CycleResult(
         metrics=evaluate_model(
             manager,
@@ -86,6 +96,10 @@ def run_training_cycle(
     try:
 
         # Sprawdzenie konfiguracji wyboru
+        if progress is not None:
+
+            progress("Sprawdzanie dostępności kandydatów...")
+
         if strategy not in STRATEGY_ASCENDING:
 
             raise ValueError(
@@ -123,7 +137,8 @@ def run_training_cycle(
             target_column,
             strategy,
             budget_percent,
-            excluded_indices=excluded
+            excluded_indices=excluded,
+            progress=progress
         )
 
     except (

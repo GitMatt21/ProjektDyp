@@ -139,7 +139,9 @@ def build_candidates(
     target_column,
     strategy,
     budget_percent,
-    excluded_indices=None
+    excluded_indices=None,
+    *,
+    progress=None
 ):
 
     if not split.X_train.index.intersection(
@@ -151,6 +153,10 @@ def build_candidates(
         )
 
     # Generowanie predykcji OOF
+    if progress is not None:
+
+        progress("Generowanie predykcji OOF...")
+
     oof = generate_oof_predictions(
         prepared,
         split.X_train,
@@ -159,12 +165,20 @@ def build_candidates(
     )
 
     # Obliczanie miar strategii
+    if progress is not None:
+
+        progress("Obliczanie miar strategii...")
+
     scores = calculate_strategy_scores(
         oof.probabilities,
         split.y_train
     )
 
     # Wybieranie rekordów według budżetu
+    if progress is not None:
+
+        progress("Tworzenie rankingu i wybór kandydatów...")
+
     selection = select_records(
         scores,
         strategy,
@@ -177,6 +191,10 @@ def build_candidates(
     probabilities = oof.probabilities.loc[indices]
 
     # Przygotowanie tabeli w kolejności rankingu
+    if progress is not None:
+
+        progress("Przygotowanie tabeli kandydatów...")
+
     table = pd.DataFrame(index=indices)
 
     table["Pozycja"] = selection.selected["rank"]
