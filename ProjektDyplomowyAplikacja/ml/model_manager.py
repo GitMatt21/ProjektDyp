@@ -1,3 +1,5 @@
+from os import cpu_count
+
 import pandas as pd  # type: ignore
 
 from sklearn.ensemble import RandomForestClassifier  # type: ignore
@@ -5,6 +7,30 @@ from sklearn.linear_model import LogisticRegression  # type: ignore
 
 from ml.data_preprocessor import PreparedData
 from ml.model_pipeline import build_pipeline
+
+
+# Równoległy trening drzew z zachowaniem kolejności predykcji
+class ParallelTrainingRandomForest(RandomForestClassifier):
+
+    def fit(self, X, y, sample_weight=None):
+
+        previous_jobs = self.n_jobs
+
+        # Ograniczenie liczby wątków podczas treningu
+        self.n_jobs = min(4, cpu_count() or 1)
+
+        try:
+
+            return super().fit(
+                X,
+                y,
+                sample_weight=sample_weight
+            )
+
+        finally:
+
+            # Przywrócenie sekwencyjnych predykcji także po wyjątku
+            self.n_jobs = previous_jobs
 
 
 class ModelManager:
@@ -26,9 +52,10 @@ class ModelManager:
         # Inicjalizacja Random Forest
         if model_name == "Random Forest":
 
-            estimator = RandomForestClassifier(
+            estimator = ParallelTrainingRandomForest(
                 n_estimators=100,
-                random_state=random_state
+                random_state=random_state,
+                n_jobs=1
             )
 
             scale_numeric = False

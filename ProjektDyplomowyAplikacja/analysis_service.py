@@ -108,18 +108,25 @@ def run_analysis(
 
             report("Przygotowanie danych i podziału...")
 
+            # Inicjalizacja sesji wraz z jednorazowym przygotowaniem danych
             if enabled and session is None:
 
-                session = ActiveLearningSession(
-                    dataframe, target_column, rules
+                session, prepared, split = (
+                    ActiveLearningSession.create_with_split(
+                        dataframe,
+                        target_column,
+                        rules
+                    )
                 )
 
-            if session is not None:
+            # Przygotowanie aktualnych danych istniejącej sesji
+            elif session is not None:
 
                 prepared, split = session.prepare_split(
                     dataframe, target_column, rules
                 )
 
+            # Standardowa klasyfikacja
             else:
 
                 prepared = prepare_data(

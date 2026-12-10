@@ -1,0 +1,7 @@
+Kolumna	        Typ danych	        Minimum	   Maksimum
+age	            Liczba całkowita	17	       120
+fnlwgt	        Liczba całkowita	1	       —
+education-num	Liczba całkowita	1	       16
+capital-gain	Liczba całkowita	0	       —
+capital-loss	Liczba całkowita	0	       —
+hours-per-week	Liczba całkowita	1	       168

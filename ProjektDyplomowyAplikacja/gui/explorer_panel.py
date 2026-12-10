@@ -1,4 +1,3 @@
-
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFileSystemModel, QTreeView  # type: ignore
 
 class ExplorerPanel(QWidget):

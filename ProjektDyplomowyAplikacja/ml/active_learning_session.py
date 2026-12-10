@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pandas as pd  # type: ignore
 
@@ -11,15 +11,28 @@ from ml.query_selector import SelectionResult, select_records
 
 class ActiveLearningSession:
 
-    def __init__(self, dataframe, target_column, rules):
+    def __init__(
+        self,
+        dataframe,
+        target_column,
+        rules,
+        *,
+        _initial_split=None
+    ):
 
-        prepared = prepare_data(
-            dataframe,
-            target_column,
-            rules
-        )
+        if _initial_split is None:
 
-        split = split_data(prepared)
+            prepared = prepare_data(
+                dataframe,
+                target_column,
+                rules
+            )
+
+            split = split_data(prepared)
+
+        else:
+
+            split = _initial_split
 
         # Utrwalenie kolumny docelowej i dostępnych klas
         self.target_column = target_column
@@ -36,6 +49,55 @@ class ActiveLearningSession:
         self.test_frame = dataframe.loc[
             split.X_test.index
         ].copy(deep=True)
+
+    # Inicjalizacja sesji bez ponownego przygotowania tych samych danych
+    @classmethod
+    def create_with_split(
+        cls,
+        dataframe,
+        target_column,
+        rules
+    ):
+
+        prepared = prepare_data(
+            dataframe,
+            target_column,
+            rules
+        )
+
+        split = split_data(prepared)
+
+        session = cls(
+            dataframe,
+            target_column,
+            rules,
+            _initial_split=split
+        )
+
+        # Zachowanie kolejności rekordów z dotychczasowego prepare_split
+        order = session.train_indices.append(
+            session.test_indices
+        )
+
+        prepared = replace(
+            prepared,
+            X=prepared.X.loc[order],
+            y=prepared.y.loc[order],
+            excluded_rows=[]
+        )
+
+        # Uporządkowanie zbioru uczącego bez ponownej konwersji wartości
+        split = replace(
+            split,
+            X_train=prepared.X.loc[
+                session.train_indices
+            ],
+            y_train=prepared.y.loc[
+                session.train_indices
+            ]
+        )
+
+        return session, prepared, split
 
     @property
     def test_indices(self):

@@ -1,11 +1,5 @@
-from PyQt6.QtWidgets import (
-    QCheckBox,
-    QStyle,
-    QStyleOptionButton
-)  # type: ignore
+from PyQt6.QtWidgets import (QCheckBox, QStyle, QStyleOptionButton )  # type: ignore
 
-
-# Checkbox reagujący wyłącznie na kliknięcie pola zaznaczenia
 class IndicatorCheckBox(QCheckBox):
 
     def hitButton(self, pos):
@@ -14,10 +8,17 @@ class IndicatorCheckBox(QCheckBox):
 
         self.initStyleOption(option)
 
-        indicator = self.style().subElementRect(
-            QStyle.SubElement.SE_CheckBoxIndicator,
-            option,
-            self
+        indicator = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator,
+            option, self)
+
+        # Powiększenie obszaru klikalności z każdej strony
+        margin = 8
+
+        hit_area = indicator.adjusted(
+            -margin,
+            -margin,
+            margin,
+            margin
         )
 
-        return indicator.contains(pos)
+        return hit_area.contains(pos)

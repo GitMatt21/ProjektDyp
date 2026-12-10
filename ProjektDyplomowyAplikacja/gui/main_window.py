@@ -90,18 +90,14 @@ class MainWindow(QMainWindow):
     def init_ui(self):
 
         # Główny splitter poziomy
-        main_splitter = QSplitter(
-            Qt.Orientation.Horizontal
-        )
+        main_splitter = QSplitter(Qt.Orientation.Horizontal)
 
         # Inicjalizacja paneli
         self.explorer = Explorer()
         self.data_preview = DataPreview()
         self.error_panel = ErrorPanel()
 
-        self.error_panel.error_selected.connect(
-            self.open_correction_dialog
-        )
+        self.error_panel.error_selected.connect(self.open_correction_dialog)
 
         main_splitter.addWidget(self.explorer)
         main_splitter.addWidget(self.data_preview)
@@ -111,6 +107,7 @@ class MainWindow(QMainWindow):
         main_splitter.setChildrenCollapsible(False)
 
         self.setCentralWidget(main_splitter)
+        self.statusBar()
 
         # Podłączenie przycisków
         self.toolbar.load_button.clicked.connect(
