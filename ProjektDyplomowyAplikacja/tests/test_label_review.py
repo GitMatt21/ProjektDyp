@@ -12,7 +12,7 @@ from ml.active_learning_session import (
 from ml.label_review import LabelReviewHistory
 
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parent.parent
 
 # Wczytywanie danych testowych
 frame = load_csv(

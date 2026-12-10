@@ -217,7 +217,7 @@ print("TEST ZACHOWANIA DANYCH: OK")
 
 
 # Wczytywanie zbioru aktywnego uczenia
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parent.parent
 
 frame = load_csv(
     root / "datasets" / "test_active_learning.csv"

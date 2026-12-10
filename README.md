@@ -116,6 +116,15 @@ W ramach sesji Active Learning zachowywany jest stały zbiór testowy. Rekordy t
 - Obsługa błędów wczytywania, zapisywania i przetwarzania danych.
 - Przywracanie dostępności interfejsu po zakończeniu lub niepowodzeniu analizy.
 
+### 2.8. Personalizacja interfejsu
+
+- Obsługa jasnego i ciemnego motywu aplikacji.
+- Przełączanie motywów za pomocą przycisku z symbolem słońca lub księżyca.
+- Zachowanie natywnego stylu kontrolek systemowych.
+- Zmiana motywu bez konieczności ponownego uruchamiania aplikacji.
+- Zapamiętywanie wybranego motywu za pomocą mechanizmu QSettings.
+- Powiększony obszar klikalności pól wyboru.
+
 ## 3. Zastosowane technologie
 
 | Technologia | Zastosowanie |
@@ -222,6 +231,14 @@ Zmodyfikowany zbiór danych można zapisać za pomocą przycisku „Zapisz”.
 Aplikacja nie pozwala nadpisać pliku źródłowego ani istniejącego pliku docelowego podczas zapisywania zbioru danych.
 
 Raport błędów oraz raport statystyk można wyeksportować za pomocą odpowiednich przycisków dostępnych w interfejsie.
+
+### 6.5. Zmiana motywu aplikacji
+
+Przycisk zmiany motywu znajduje się na pasku narzędzi pomiędzy przyciskami „Statystyki” i „Wyjdź”.
+
+Symbol księżyca umożliwia przełączenie na motyw ciemny, natomiast symbol słońca umożliwia przełączenie na motyw jasny.
+
+Zmiana motywu nie wymaga ponownego uruchomienia aplikacji. Wybrany motyw jest zapamiętywany i przywracany przy kolejnym uruchomieniu programu.
 
 ## 7. Zbiory danych
 

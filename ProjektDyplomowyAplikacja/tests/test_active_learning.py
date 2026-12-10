@@ -9,7 +9,7 @@ from ml.model_manager import ModelManager
 from ml.active_learning import generate_oof_predictions
 
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parent.parent
 
 # Wczytywanie danych i informacji referencyjnych
 frame = load_csv(

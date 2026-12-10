@@ -13,7 +13,7 @@ from ml.model_manager import ModelManager
 from ml.model_evaluator import evaluate_model
 
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parent.parent
 
 # Wczytywanie danych
 frame = load_csv(

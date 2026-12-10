@@ -14,7 +14,7 @@ from ml.active_learning_cycle import (
 from ml.label_review import LabelReviewHistory
 
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parent.parent
 
 # Wczytywanie oryginalnego zbioru
 original = load_csv(
