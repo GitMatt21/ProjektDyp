@@ -1,0 +1,27 @@
+{
+    "dataset": "bank_marketing",
+    "target_column": "y",
+    "reference_file": "bank_marketing_clean.csv",
+    "reference_sha256": "9040031e67cc90935698ba599dbd66542da63a0185525f4549c259af6ce236e3",
+    "reference_audit_sha256": "8463e8aaad659cf66d45198502e454e5a52250848cc057a8bec5e563b80fe6fe",
+    "random_state": 42,
+    "test_size": 0.3,
+    "stratified": true,
+    "reference_rows": 45211,
+    "train_rows": 31647,
+    "test_rows": 13564,
+    "columns": 17,
+    "excluded_rows": 0,
+    "overlapping_test_rows": 0,
+    "train_class_counts": {
+        "no": 27945,
+        "yes": 3702
+    },
+    "test_class_counts": {
+        "no": 11977,
+        "yes": 1587
+    },
+    "train_sha256": "07107bf16495f16e3982fa186c2cf68f4530a975f7f0c3c7bd0a7a7b82fed3e4",
+    "test_sha256": "cbcdcb87c979f3e3c902eb6c0aaeee6d48a4b91bd67356ed59d8082ab0b330b3",
+    "audit_sha256": "c88d152e097fe3b12b794a7a3d41d74ddb817db19b5374cba1b8874e0bc8e464"
+}

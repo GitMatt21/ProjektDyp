@@ -1,0 +1,27 @@
+{
+    "dataset": "adult",
+    "target_column": "income",
+    "reference_file": "adult_clean.csv",
+    "reference_sha256": "b5e8f34ca5e74f9c5d8c3354159c28ef90f2e4fbcb6a4194d052582c8cc43b55",
+    "reference_audit_sha256": "a033a9ba50e48dc1f860df4eec3b3bfa0ae39980bd876bb149c4102023e5d844",
+    "random_state": 42,
+    "test_size": 0.3,
+    "stratified": true,
+    "reference_rows": 45165,
+    "train_rows": 31615,
+    "test_rows": 13550,
+    "columns": 15,
+    "excluded_rows": 0,
+    "overlapping_test_rows": 0,
+    "train_class_counts": {
+        "<=50K": 23777,
+        ">50K": 7838
+    },
+    "test_class_counts": {
+        "<=50K": 10191,
+        ">50K": 3359
+    },
+    "train_sha256": "1a1c5d3134bf6dffe03f360e9dc189ffd8527edee5b3e36109df21f746d03c91",
+    "test_sha256": "8c17fcb29f94e7a9139681951f96d7dde0f8b7bdb834dc2cb23fe0c1c78c0929",
+    "audit_sha256": "305977b3c4f512defe9863b85554940ad9cb16642ce6c80b9d80cad0fe0ed2fe"
+}

@@ -1,0 +1,28 @@
+{
+    "dataset": "Bank Marketing",
+    "source_file": "bank_marketing.csv",
+    "source_sha256": "b21fff4949760b8617740274eb4b8550dc1334344f358fb54d374ee545b6bda6",
+    "source_rows": 45211,
+    "reference_rows": 45211,
+    "columns": 17,
+    "status_counts": {
+        "retained": 45211
+    },
+    "source_class_counts": {
+        "no": 39922,
+        "yes": 5289
+    },
+    "reference_class_counts": {
+        "no": 39922,
+        "yes": 5289
+    },
+    "unknown_counts": {
+        "job": 288,
+        "education": 1857,
+        "contact": 13020,
+        "poutcome": 36959
+    },
+    "validation_errors": 0,
+    "reference_sha256": "9040031e67cc90935698ba599dbd66542da63a0185525f4549c259af6ce236e3",
+    "audit_sha256": "8463e8aaad659cf66d45198502e454e5a52250848cc057a8bec5e563b80fe6fe"
+}

@@ -1,0 +1,25 @@
+{
+    "dataset": "Adult",
+    "source_file": "adult.csv",
+    "source_sha256": "a5da42e157e765a13ec65e4d9d8a1dd39950d2dbbfe96993221290852ef45ea9",
+    "source_rows": 48842,
+    "reference_rows": 45165,
+    "columns": 15,
+    "status_counts": {
+        "retained": 45165,
+        "missing": 3620,
+        "duplicate": 47,
+        "conflicting_label": 10
+    },
+    "source_class_counts": {
+        "<=50K": 37155,
+        ">50K": 11687
+    },
+    "reference_class_counts": {
+        "<=50K": 33968,
+        ">50K": 11197
+    },
+    "validation_errors": 0,
+    "reference_sha256": "b5e8f34ca5e74f9c5d8c3354159c28ef90f2e4fbcb6a4194d052582c8cc43b55",
+    "audit_sha256": "a033a9ba50e48dc1f860df4eec3b3bfa0ae39980bd876bb149c4102023e5d844"
+}
